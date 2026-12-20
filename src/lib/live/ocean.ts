@@ -14,7 +14,7 @@ type OceanForecast = {
 
 export type OceanSeries = {
   status: OceanStatus;
-  byTime: Map<string, Pick<HourlyPoint, "waveHeight" | "waveDir" | "seaTemp" | "currentSpeed" | "currentDir">>;
+  byTime: Map<string, Pick<HourlyPoint, "waveHeight" | "waveDir" | "wavePeriod" | "seaTemp" | "currentSpeed" | "currentDir">>;
 };
 
 function num(value: number | undefined): number | null {
@@ -43,6 +43,7 @@ export async function loadOceanForecast(lat: number, lon: number): Promise<Ocean
       byTime.set(entry.time, {
         waveHeight: num(d.sea_surface_wave_height),
         waveDir: num(d.sea_surface_wave_from_direction),
+        wavePeriod: num(d.sea_surface_wave_period) ?? num(d.sea_surface_wave_period_at_variance_spectral_density_maximum),
         seaTemp: num(d.sea_water_temperature),
         currentSpeed: num(d.sea_water_speed),
         currentDir: num(d.sea_water_to_direction),

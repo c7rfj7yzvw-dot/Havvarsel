@@ -19,7 +19,7 @@ function writeJson(key: string, value: unknown): void {
 
 export function loadTheme(): ThemeName {
   const value = readJson<ThemeName | null>(STORAGE_KEYS.theme, null);
-  return value === "dagslys" ? "dagslys" : "nattbro";
+  return value === "dagslys" || value === "rodnatt" ? value : "nattbro";
 }
 
 export function saveTheme(theme: ThemeName): void {
@@ -34,6 +34,7 @@ export function loadLimits(): BoatLimits {
     maxWind: Number(value.maxWind) || DEFAULT_LIMITS.maxWind,
     maxGust: Number(value.maxGust) || DEFAULT_LIMITS.maxGust,
     maxWave: Number(value.maxWave) || DEFAULT_LIMITS.maxWave,
+    cruiseSpeedKn: Number(value.cruiseSpeedKn) || DEFAULT_LIMITS.cruiseSpeedKn,
   };
 }
 

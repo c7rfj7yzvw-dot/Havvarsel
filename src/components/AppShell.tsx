@@ -1,23 +1,25 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { beaufortFromMs, compassLabel, msToKnots } from "@/lib/beaufort";
-import { BOAT_PRESETS, CHART_LAYERS, COASTAL_PRESETS, DEFAULT_PLACE } from "@/lib/constants";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { compassLabel, msToKnots } from "@/lib/beaufort";
+import { daylightBar, formatCountdown, moonInfo } from "@/lib/astro";
+import { BOAT_PRESETS, COASTAL_PRESETS, DEFAULT_PLACE } from "@/lib/constants";
 import {
   coordLabel,
   formatClock,
   formatDayLong,
-  formatDayShort,
   formatNbNumber,
   formatUpdated,
   looksLikeCoordLabel,
   osloDateKey,
   roundCoord,
-  symbolLabel,
 } from "@/lib/format";
 import { loadMarineBundle, loadSnapshot } from "@/lib/live/marine";
 import { reversePlace, searchPlaces } from "@/lib/live/search";
+import { loadWindGrid, type GridSample } from "@/lib/live/wind-grid";
+import { icingRisk, seaState, windAgainstCurrent } from "@/lib/metrics";
+import { buildRoute, type RouteWaypoint } from "@/lib/route";
 import {
   loadCache,
   loadFavorites,
@@ -32,7 +34,6 @@ import {
 } from "@/lib/storage";
 import type {
   BoatLimits,
-  BoatPresetId,
   FavoriteSpot,
   HourlyPoint,
   MarineBundle,
@@ -42,20 +43,21 @@ import type {
   ThemeName,
 } from "@/lib/types";
 import { assessTrip } from "@/lib/verdict";
-import { findWeatherWindows, pressureTrend } from "@/lib/windows";
+import { pressureTrend } from "@/lib/windows";
 import { AlertStrip } from "./AlertStrip";
 import { Barometer } from "./Barometer";
 import { CompassRose } from "./CompassRose";
-import { WaveChart, WindChart } from "./Charts";
+import { FishingWindows } from "./FishingWindows";
 import { HourlyStrip } from "./HourlyStrip";
+import { Meteogram } from "./Meteogram";
 import { OceanHero } from "./OceanHero";
 import { RegisterSW } from "./RegisterSW";
 import { TideInstrument } from "./TideInstrument";
 
 const SeaMap = dynamic(() => import("./SeaMap").then((mod) => mod.SeaMap), { ssr: false });
 
-type View = "bro" | "kart" | "dogn" | "vindu" | "bat";
-type LayerId = keyof typeof CHART_LAYERS;
+type View = "varsel" | "kart" | "tidevann" | "bat";
+type Overlay = "wind" | "wave" | "current" | "off";
 
 function groupDays(hourly: HourlyPoint[]) {
   const map = new Map<string, HourlyPoint[]>();
@@ -65,7 +67,7 @@ function groupDays(hourly: HourlyPoint[]) {
     list.push(point);
     map.set(key, list);
   }
-  return [...map.entries()].slice(0, 10);
+  return [...map.entries()].slice(0, 7);
 }
 
 function maxNum(values: Array<number | null>): number | null {
@@ -73,14 +75,9 @@ function maxNum(values: Array<number | null>): number | null {
   return nums.length ? Math.max(...nums) : null;
 }
 
-function minNum(values: Array<number | null>): number | null {
-  const nums = values.filter((v): v is number => typeof v === "number");
-  return nums.length ? Math.min(...nums) : null;
-}
-
 export function AppShell() {
   const [theme, setTheme] = useState<ThemeName>("nattbro");
-  const [view, setView] = useState<View>("bro");
+  const [view, setView] = useState<View>("varsel");
   const [place, setPlace] = useState<Place>(DEFAULT_PLACE);
   const [bundle, setBundle] = useState<MarineBundle | null>(null);
   const [limits, setLimits] = useState<BoatLimits>(BOAT_PRESETS.sjark);
@@ -92,9 +89,16 @@ export function AppShell() {
   const [error, setError] = useState<string | null>(null);
   const [offline, setOffline] = useState(false);
   const [gpsNote, setGpsNote] = useState<string | null>(null);
-  const [layer, setLayer] = useState<LayerId>("sjokartraster");
   const [openDay, setOpenDay] = useState<string | null>(null);
-  const [windFlow, setWindFlow] = useState(true);
+  const [overlay, setOverlay] = useState<Overlay>("wind");
+  const [darkChart, setDarkChart] = useState(true);
+  const [grid, setGrid] = useState<GridSample[]>([]);
+  const [timeIndex, setTimeIndex] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [routeMode, setRouteMode] = useState(false);
+  const [route, setRoute] = useState<RouteWaypoint[]>([]);
+  const [hud, setHud] = useState<{ lat: number; lon: number; bundle: MarineBundle | null; loading: boolean } | null>(null);
+  const viewportTimer = useRef<number | null>(null);
 
   const applyPlace = useCallback((next: Place) => {
     setPlace(next);
@@ -199,18 +203,28 @@ export function AppShell() {
     };
   }, [favorites]);
 
-  const now = bundle?.hourly[0];
+  useEffect(() => {
+    if (!playing) return;
+    const handle = window.setInterval(() => {
+      setTimeIndex((value) => (value + 1) % 48);
+    }, 700);
+    return () => window.clearInterval(handle);
+  }, [playing]);
+
+  const liveNow = bundle?.hourly[0];
   const verdict = useMemo(
     () => (bundle ? assessTrip(bundle.hourly, bundle.alerts, limits, bundle.ocean.available) : null),
     [bundle, limits],
   );
-  const windows = useMemo(
-    () => (bundle ? findWeatherWindows(bundle.hourly, limits, bundle.ocean.available) : []),
-    [bundle, limits],
-  );
   const pressure = bundle ? pressureTrend(bundle.hourly) : null;
   const days = bundle ? groupDays(bundle.hourly) : [];
-  const beaufort = beaufortFromMs(now?.windSpeed ?? null);
+  const sea = seaState(liveNow, bundle?.ocean.available ?? false);
+  const against = windAgainstCurrent(liveNow, bundle?.ocean.available ?? false);
+  const icing = icingRisk(liveNow, bundle?.ocean.available ?? false);
+  const moon = moonInfo();
+  const daylight = daylightBar(place.lat, place.lon);
+  const routePlan = buildRoute(route, limits.cruiseSpeedKn, liveNow);
+  const hudVerdict = hud?.bundle ? assessTrip(hud.bundle.hourly, hud.bundle.alerts, limits, hud.bundle.ocean.available) : null;
 
   const pickCoords = async (lat: number, lon: number, source: Place["source"] = "map") => {
     let name = source === "gps" ? "Min posisjon" : "Valgt punkt";
@@ -222,7 +236,7 @@ export function AppShell() {
         subtitle = source === "gps" ? `Min posisjon · ${hit.subtitle}` : hit.subtitle;
       }
     } catch {
-      // Keep the fallback title; coordinates stay in the metadata line.
+      // Keep fallback title.
     }
     applyPlace({
       id: `${source}-${lat.toFixed(4)}-${lon.toFixed(4)}`,
@@ -232,12 +246,11 @@ export function AppShell() {
       lon,
       source,
     });
-    if (source !== "map") setView("bro");
   };
 
   const useGps = () => {
     if (!navigator.geolocation) {
-      setGpsNote("GPS er ikke tilgjengelig i denne nettleseren. Velg havn eller punkt i kartet.");
+      setGpsNote("GPS er ikke tilgjengelig i denne nettleseren.");
       return;
     }
     setGpsNote("Henter posisjon…");
@@ -246,9 +259,7 @@ export function AppShell() {
         setGpsNote(null);
         void pickCoords(pos.coords.latitude, pos.coords.longitude, "gps");
       },
-      () => {
-        setGpsNote("Fant ikke GPS-posisjon. Bruk søk, forvalg eller sjøkartet.");
-      },
+      () => setGpsNote("Fant ikke GPS-posisjon."),
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
     );
   };
@@ -267,353 +278,404 @@ export function AppShell() {
     saveLimits(next);
   };
 
-  const applyPreset = (preset: Exclude<BoatPresetId, "custom">) => {
-    updateLimits({ ...BOAT_PRESETS[preset] });
+  const onViewport = (bounds: { south: number; west: number; north: number; east: number }) => {
+    if (viewportTimer.current) window.clearTimeout(viewportTimer.current);
+    viewportTimer.current = window.setTimeout(() => {
+      loadWindGrid(bounds, overlay === "wave" || overlay === "current")
+        .then(setGrid)
+        .catch(() => undefined);
+    }, 700);
   };
 
+  const onMapPick = (lat: number, lon: number) => {
+    if (routeMode) {
+      setRoute((current) => (current.length >= 5 ? current : [...current, { lat, lon }]));
+      return;
+    }
+    setHud({ lat, lon, bundle: null, loading: true });
+    loadMarineBundle(roundCoord(lat), roundCoord(lon))
+      .then((data) => setHud({ lat, lon, bundle: data, loading: false }))
+      .catch(() => setHud({ lat, lon, bundle: null, loading: false }));
+  };
+
+  const nav = (
+    [
+      ["varsel", "Varsel"],
+      ["kart", "Kart"],
+      ["tidevann", "Tidevann"],
+      ["bat", "Båt"],
+    ] as Array<[View, string]>
+  ).map(([id, label]) => (
+    <button key={id} className={`nav-btn ${view === id ? "active" : ""}`} onClick={() => setView(id)}>
+      {label}
+    </button>
+  ));
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell view-${view}`}>
       <RegisterSW />
-      <header className="topbar">
-        <div className="brand-row">
-          <div className="brand">
-            <div className="brand-mark">HV</div>
-            <div>
-              <h1>Havvarsel</h1>
-              <p className="tiny">Sjøvær for fiskere · hele kysten</p>
-            </div>
-          </div>
-          <div className="toolbar">
-            <button className="btn" onClick={() => setTheme(theme === "nattbro" ? "dagslys" : "nattbro")}>
-              {theme === "nattbro" ? "Dagslys" : "Nattbro"}
-            </button>
-            <button className="btn btn-primary" onClick={useGps}>Min posisjon</button>
-          </div>
-        </div>
-        <div className="place-row">
+      <aside className="side-nav">
+        <div className="brand">
+          <div className="brand-mark">HV</div>
           <div>
-            <div className="place-name">{place.name}</div>
-            <div className="meta">{place.subtitle} · {coordLabel(place.lat, place.lon)}</div>
-            <div className="tiny">
-              Sist oppdatert {formatUpdated(bundle?.fetchedAt)} · Europe/Oslo
-              {bundle?.forecastUpdatedAt ? ` · MET ${formatUpdated(bundle.forecastUpdatedAt)}` : ""}
-            </div>
-          </div>
-          <div className="toolbar">
-            <button className="btn" onClick={toggleFavorite}>
-              {favorites.some((spot) => Math.abs(spot.lat - place.lat) < 0.001 && Math.abs(spot.lon - place.lon) < 0.001)
-                ? "Fjern favoritt"
-                : "Lagre favoritt"}
-            </button>
-            <div className="desktop-nav">
-              {([
-                ["bro", "Bro"],
-                ["kart", "Sjøkart"],
-                ["dogn", "10 døgn"],
-                ["vindu", "Værvindu"],
-                ["bat", "Båtprofil"],
-              ] as Array<[View, string]>).map(([id, label]) => (
-                <button key={id} className={`btn ${view === id ? "btn-primary" : ""}`} onClick={() => setView(id)}>
-                  {label}
-                </button>
-              ))}
-            </div>
+            <h1>Havvarsel</h1>
+            <p className="tiny">Sjøvær for fiskere</p>
           </div>
         </div>
-        <div className="toolbar" style={{ marginTop: 10 }}>
-          <div className="search-wrap">
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Søk havn, fjord, øy eller sted"
-              aria-label="Søk etter sted"
-            />
-            {hits.length > 0 && (
-              <div className="search-hits">
-                {hits.map((hit) => (
-                  <button
-                    key={`${hit.source}-${hit.name}-${hit.lat}`}
-                    onClick={() => {
-                      applyPlace({
-                        id: `search-${hit.lat}-${hit.lon}`,
-                        name: hit.name,
-                        subtitle: hit.subtitle,
-                        lat: hit.lat,
-                        lon: hit.lon,
-                        source: "search",
-                      });
-                      setQuery("");
-                      setHits([]);
-                    }}
-                  >
-                    <strong>{hit.name}</strong>
-                    <div className="tiny">{hit.subtitle}</div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="chip-row">
-          {COASTAL_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              className={`chip ${place.id === preset.id ? "active" : ""}`}
-              onClick={() => applyPlace(preset)}
-            >
-              {preset.name}
-            </button>
-          ))}
-        </div>
-      </header>
+        <div className="side-nav-links">{nav}</div>
+      </aside>
 
-      <main className="main">
-        {gpsNote && <div className="info-banner">{gpsNote}</div>}
-        {offline && <div className="offline-banner">Frakoblet visning. Sist oppdatert {formatUpdated(bundle?.fetchedAt)}.</div>}
-        {error && !offline && <div className="error-banner">{error}</div>}
-        {loading && <div className="info-banner">Henter live sjøvær fra MET Norway og Kartverket…</div>}
-
-        {bundle?.alerts.length ? <AlertStrip alerts={bundle.alerts} /> : null}
-
-        {favorites.length > 0 && (
-          <section className="panel">
-            <h2>Favoritter · sammenligning</h2>
-            <div className="fav-strip">
-              {favorites.map((spot) => {
-                const snap = snapshots[spot.id];
-                return (
-                  <button
-                    key={spot.id}
-                    className={`fav-card ${Math.abs(spot.lat - place.lat) < 0.001 ? "active" : ""}`}
-                    onClick={() =>
-                      applyPlace({
-                        id: spot.id,
-                        name: spot.name,
-                        subtitle: "Favoritt",
-                        lat: spot.lat,
-                        lon: spot.lon,
-                        source: "favorite",
-                      })
-                    }
-                  >
-                    <strong>{spot.name}</strong>
-                    <div className="tiny">
-                      {formatNbNumber(snap?.windSpeed)} m/s · {snap?.oceanAvailable ? `${formatNbNumber(snap.waveHeight)} m` : "ingen bølgedata"}
-                    </div>
-                    <div className="tiny">{snap?.alertCount ? `${snap.alertCount} varsel` : "Ingen varsel"}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {view === "bro" && bundle && verdict && (
-          <>
-            <OceanHero
-              lat={place.lat}
-              lon={place.lon}
-              placeName={place.name}
-              placeSource={place.source}
-              theme={theme}
-              windSpeed={now?.windSpeed ?? null}
-              windGust={now?.windGust ?? null}
-              windDir={now?.windDir ?? null}
-              waveHeight={now?.waveHeight ?? null}
-              waveDir={now?.waveDir ?? null}
-              currentSpeed={now?.currentSpeed ?? null}
-              currentDir={now?.currentDir ?? null}
-              airTemp={now?.airTemp ?? null}
-              seaTemp={now?.seaTemp ?? null}
-              precip={now?.precip ?? null}
-              cloud={now?.cloud ?? null}
-              fog={now?.fog ?? null}
-              symbol={now?.symbol ?? null}
-              oceanAvailable={bundle.ocean.available}
-              verdict={verdict}
-            />
-            <HourlyStrip hourly={bundle.hourly} oceanAvailable={bundle.ocean.available} />
-            <div className="hero-grid">
-              <section className="panel">
-                <h2>Vind, bølge og strøm</h2>
-                <CompassRose
-                  windDir={now?.windDir ?? null}
-                  windSpeed={now?.windSpeed ?? null}
-                  waveDir={now?.waveDir ?? null}
-                  waveHeight={now?.waveHeight ?? null}
-                  currentDir={now?.currentDir ?? null}
-                  currentSpeed={now?.currentSpeed ?? null}
-                />
-              </section>
-              <Barometer hourly={bundle.hourly} trend={pressure?.trend ?? "unknown"} delta={pressure?.delta ?? null} />
-            </div>
-            <section className="panel">
-              <h2>Nå på feltet</h2>
-              <div className="stat-grid">
-                <div className="stat"><div className="label">Vind</div><div className="value">{formatNbNumber(now?.windSpeed)} m/s</div><div className="sub">{beaufort?.name} · fra {compassLabel(now?.windDir)}</div></div>
-                <div className="stat"><div className="label">Kast</div><div className="value">{formatNbNumber(now?.windGust)} m/s</div><div className="sub">Grense {formatNbNumber(limits.maxGust)} m/s</div></div>
-                <div className="stat"><div className="label">Bølger</div><div className="value">{bundle.ocean.available ? `${formatNbNumber(now?.waveHeight)} m` : "–"}</div><div className="sub">{bundle.ocean.available ? `fra ${compassLabel(now?.waveDir)}` : "Ingen ocean-dekning"}</div></div>
-                <div className="stat"><div className="label">Sjøtemperatur</div><div className="value">{bundle.ocean.available ? `${formatNbNumber(now?.seaTemp)} °C` : "–"}</div><div className="sub">Luft {formatNbNumber(now?.airTemp)} °C</div></div>
-                <div className="stat"><div className="label">Havstrøm</div><div className="value">{bundle.ocean.available ? `${formatNbNumber(msToKnots(now?.currentSpeed), 1)} kn` : "–"}</div><div className="sub">{formatNbNumber(now?.currentSpeed, 2)} m/s mot {compassLabel(now?.currentDir)}</div></div>
-                <div className="stat"><div className="label">Lufttrykk</div><div className="value">{formatNbNumber(now?.pressure, 0)} hPa</div><div className="sub">{pressure?.trend === "rising" ? "Stigende" : pressure?.trend === "falling" ? "Fallende" : pressure?.trend === "steady" ? "Stabilt" : "–"} {pressure?.delta != null ? `${pressure.delta > 0 ? "+" : ""}${formatNbNumber(pressure.delta)} / 3 t` : ""}</div></div>
-                <div className="stat"><div className="label">Nedbør</div><div className="value">{formatNbNumber(now?.precip)} mm</div><div className="sub">{symbolLabel(now?.symbol)}</div></div>
-                <div className="stat"><div className="label">Tåke / fukt</div><div className="value">{formatNbNumber(now?.fog, 0)} %</div><div className="sub">Fukt {formatNbNumber(now?.humidity, 0)} % · sky {formatNbNumber(now?.cloud, 0)} %</div></div>
-                <div className="stat"><div className="label">Tidevann</div><div className="value">{bundle.tide.available ? `${formatNbNumber(bundle.tide.currentCm, 0)} cm` : "–"}</div><div className="sub">{bundle.tide.available ? (bundle.tide.trend === "rising" ? "Stigende mot flo" : bundle.tide.trend === "falling" ? "Fallende mot fjære" : "Stabilt") : bundle.tide.reason}</div></div>
-              </div>
-            </section>
-            {!bundle.ocean.available && <div className="info-banner">{bundle.ocean.reason}</div>}
-            <WindChart hourly={bundle.hourly} limits={limits} oceanAvailable={bundle.ocean.available} />
-            <WaveChart hourly={bundle.hourly} limits={limits} available={bundle.ocean.available} reason={bundle.ocean.reason} />
-            <TideInstrument tide={bundle.tide} />
-          </>
-        )}
-
-        {view === "kart" && (
-          <section className="panel map-panel">
-            <div className="map-toolbar">
+      <div className="app-main">
+        <header className="topbar">
+          <div className="brand-row">
+            <div className="brand mobile-brand">
+              <div className="brand-mark">HV</div>
               <div>
-                <h2>Kartverket sjøkart</h2>
-                <p className="tiny">Trykk i kartet for sjøvær på nøyaktig posisjon, også på bankene.</p>
-              </div>
-              <div className="toolbar">
-                {(Object.keys(CHART_LAYERS) as LayerId[]).map((id) => (
-                  <button key={id} className={`chip ${layer === id ? "active" : ""}`} onClick={() => setLayer(id)}>
-                    {CHART_LAYERS[id].label}
-                  </button>
-                ))}
-                <button className={`chip ${windFlow ? "active" : ""}`} onClick={() => setWindFlow((value) => !value)}>
-                  {windFlow ? "Vindstrøm på" : "Vindstrøm av"}
-                </button>
+                <h1>Havvarsel</h1>
+                <p className="tiny">{place.name}</p>
               </div>
             </div>
-            <SeaMap
-              lat={place.lat}
-              lon={place.lon}
-              layer={layer}
-              onPick={(lat, lon) => void pickCoords(lat, lon, "map")}
-              windFlow={windFlow}
-              windDir={now?.windDir ?? null}
-              windSpeed={now?.windSpeed ?? null}
-              waveDir={now?.waveDir ?? null}
-              currentDir={now?.currentDir ?? null}
-            />
-            {bundle && (
-              <div className="map-toolbar">
-                <div className="stat-grid" style={{ width: "100%" }}>
-                  <div className="stat"><div className="label">Vind</div><div className="value">{formatNbNumber(now?.windSpeed)} m/s</div><div className="sub">{beaufort?.name ?? "–"} · fra {compassLabel(now?.windDir)}</div></div>
-                  <div className="stat"><div className="label">Bølger</div><div className="value">{bundle.ocean.available ? `${formatNbNumber(now?.waveHeight)} m` : "–"}</div><div className="sub">{bundle.ocean.available ? `fra ${compassLabel(now?.waveDir)}` : "Ingen ocean-dekning"}</div></div>
-                  <div className="stat"><div className="label">Turvurdering</div><div className="value">{verdict?.title ?? "–"}</div><div className="sub">{coordLabel(place.lat, place.lon)}</div></div>
+            <div className="toolbar">
+              <button className="btn" onClick={useGps}>Min posisjon</button>
+              <button className="btn" onClick={toggleFavorite}>
+                {favorites.some((spot) => Math.abs(spot.lat - place.lat) < 0.001 && Math.abs(spot.lon - place.lon) < 0.001)
+                  ? "Favoritt"
+                  : "Lagre"}
+              </button>
+            </div>
+          </div>
+          <div className="place-row">
+            <div>
+              <div className="place-name">{place.name}</div>
+              <div className="meta">{place.subtitle} · {coordLabel(place.lat, place.lon)}</div>
+            </div>
+          </div>
+          <div className="toolbar" style={{ marginTop: 8 }}>
+            <div className="search-wrap">
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Søk havn, fjord, øy eller sted"
+                aria-label="Søk etter sted"
+              />
+              {hits.length > 0 && (
+                <div className="search-hits">
+                  {hits.map((hit) => (
+                    <button
+                      key={`${hit.source}-${hit.name}-${hit.lat}`}
+                      onClick={() => {
+                        applyPlace({
+                          id: `search-${hit.lat}-${hit.lon}`,
+                          name: hit.name,
+                          subtitle: hit.subtitle,
+                          lat: hit.lat,
+                          lon: hit.lon,
+                          source: "search",
+                        });
+                        setQuery("");
+                        setHits([]);
+                      }}
+                    >
+                      <strong>{hit.name}</strong>
+                      <div className="tiny">{hit.subtitle}</div>
+                    </button>
+                  ))}
                 </div>
-              </div>
-            )}
-          </section>
-        )}
+              )}
+            </div>
+          </div>
+          <div className="chip-row">
+            {COASTAL_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                className={`chip ${place.id === preset.id ? "active" : ""}`}
+                onClick={() => applyPlace(preset)}
+              >
+                {preset.name}
+              </button>
+            ))}
+          </div>
+        </header>
 
-        {view === "dogn" && bundle && (
-          <section className="panel">
-            <h2>10-dagers sjøvarsel</h2>
-            {days.map(([key, points]) => {
-              const open = openDay === key;
-              return (
-                <div className="day-card" key={key}>
-                  <button className="day-head" onClick={() => setOpenDay(open ? null : key)}>
-                    <strong>{formatDayLong(points[0].time)}</strong>
-                    <span>Vind {formatNbNumber(maxNum(points.map((p) => p.windSpeed)))} m/s · kast {formatNbNumber(maxNum(points.map((p) => p.windGust)))}</span>
-                    <span>Bølger {bundle.ocean.available ? `${formatNbNumber(maxNum(points.map((p) => p.waveHeight)))} m` : "–"} · {formatNbNumber(minNum(points.map((p) => p.airTemp)))}–{formatNbNumber(maxNum(points.map((p) => p.airTemp)))} °C</span>
-                  </button>
-                  {open && (
-                    <div className="table-scroll">
-                      <table className="hour-table">
-                        <thead>
-                          <tr>
-                            <th>Tid</th><th>Vær</th><th>Vind</th><th>Kast</th><th>Retn.</th><th>Bølge</th><th>Temp</th><th>Nedbør</th><th>Trykk</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {points.map((point) => (
-                            <tr key={point.time}>
-                              <td>{formatClock(point.time)}</td>
-                              <td>{symbolLabel(point.symbol)}</td>
-                              <td>{formatNbNumber(point.windSpeed)}</td>
-                              <td>{formatNbNumber(point.windGust)}</td>
-                              <td>
-                                <span className="dir-arrow" style={{ transform: `rotate(${point.windDir ?? 0}deg)` }}>↑</span> {compassLabel(point.windDir)}
-                              </td>
-                              <td>{point.waveHeight == null ? "–" : formatNbNumber(point.waveHeight)}</td>
-                              <td>{formatNbNumber(point.airTemp)}</td>
-                              <td>{formatNbNumber(point.precip)}</td>
-                              <td>{formatNbNumber(point.pressure, 0)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+        <main className="main">
+          {gpsNote && <div className="info-banner">{gpsNote}</div>}
+          {offline && <div className="offline-banner">Frakoblet visning. Sist oppdatert {formatUpdated(bundle?.fetchedAt)}.</div>}
+          {error && !offline && <div className="error-banner">{error}</div>}
+          {loading && <div className="info-banner">Henter live sjøvær fra MET Norway og Kartverket…</div>}
+
+          {view === "varsel" && bundle && verdict && (
+            <>
+              {bundle.alerts.length ? <AlertStrip alerts={bundle.alerts} /> : null}
+              <OceanHero
+                lat={place.lat}
+                lon={place.lon}
+                placeName={place.name}
+                placeSource={place.source}
+                theme={theme}
+                windSpeed={liveNow?.windSpeed ?? null}
+                windGust={liveNow?.windGust ?? null}
+                windDir={liveNow?.windDir ?? null}
+                waveHeight={liveNow?.waveHeight ?? null}
+                waveDir={liveNow?.waveDir ?? null}
+                currentSpeed={liveNow?.currentSpeed ?? null}
+                currentDir={liveNow?.currentDir ?? null}
+                airTemp={liveNow?.airTemp ?? null}
+                seaTemp={liveNow?.seaTemp ?? null}
+                precip={liveNow?.precip ?? null}
+                cloud={liveNow?.cloud ?? null}
+                fog={liveNow?.fog ?? null}
+                symbol={liveNow?.symbol ?? null}
+                oceanAvailable={bundle.ocean.available}
+                verdict={verdict}
+              />
+              <FishingWindows hourly={bundle.hourly} limits={limits} oceanAvailable={bundle.ocean.available} />
+              <HourlyStrip hourly={bundle.hourly} oceanAvailable={bundle.ocean.available} />
+              <Meteogram hourly={bundle.hourly} oceanAvailable={bundle.ocean.available} />
+              <section className="panel">
+                <h2>Dekksmål</h2>
+                <div className="stat-grid">
+                  <div className="stat"><div className="label">Bølgeperiode / krapp sjø</div><div className="value">{sea.chopLabel}</div><div className="sub">{sea.periodLabel} · {sea.character}</div></div>
+                  <div className="stat"><div className="label">Vind mot strøm</div><div className="value">{against.label}</div><div className="sub">{against.detail}</div></div>
+                  <div className="stat"><div className="label">Sprøyteising</div><div className="value">{icing.label}</div><div className="sub">{icing.guidance}</div></div>
+                  <div className="stat"><div className="label">Havstrøm</div><div className="value">{bundle.ocean.available ? `${formatNbNumber(msToKnots(liveNow?.currentSpeed), 1)} kn` : "–"}</div><div className="sub">{formatNbNumber(liveNow?.currentSpeed, 2)} m/s mot {compassLabel(liveNow?.currentDir)}</div></div>
+                  <div className="stat"><div className="label">Sjøtemp</div><div className="value">{bundle.ocean.available ? `${formatNbNumber(liveNow?.seaTemp)} °C` : "–"}</div><div className="sub">Luft {formatNbNumber(liveNow?.airTemp)} °C</div></div>
+                  <div className="stat"><div className="label">Lufttrykk</div><div className="value">{formatNbNumber(liveNow?.pressure, 0)} hPa</div><div className="sub">{pressure?.trend === "rising" ? "Stigende" : pressure?.trend === "falling" ? "Fallende" : "Stabilt"}</div></div>
+                </div>
+                <p className="chart-note">{sea.note}</p>
+              </section>
+              <div className="hero-grid">
+                <section className="panel">
+                  <h2>Vind, bølge og strøm</h2>
+                  <CompassRose
+                    windDir={liveNow?.windDir ?? null}
+                    windSpeed={liveNow?.windSpeed ?? null}
+                    waveDir={liveNow?.waveDir ?? null}
+                    waveHeight={liveNow?.waveHeight ?? null}
+                    currentDir={liveNow?.currentDir ?? null}
+                    currentSpeed={liveNow?.currentSpeed ?? null}
+                  />
+                </section>
+                <Barometer hourly={bundle.hourly} trend={pressure?.trend ?? "unknown"} delta={pressure?.delta ?? null} />
+              </div>
+              <section className="panel">
+                <h2>7-dagers maritim tabell</h2>
+                {days.map(([key, points]) => {
+                  const open = openDay === key;
+                  return (
+                    <div className="day-card" key={key}>
+                      <button className="day-head" onClick={() => setOpenDay(open ? null : key)}>
+                        <strong>{formatDayLong(points[0].time)}</strong>
+                        <span>Vind {formatNbNumber(maxNum(points.map((p) => p.windSpeed)))} m/s · kast {formatNbNumber(maxNum(points.map((p) => p.windGust)))}</span>
+                        <span>Bølger {bundle.ocean.available ? `${formatNbNumber(maxNum(points.map((p) => p.waveHeight)))} m` : "–"}</span>
+                      </button>
+                      {open && (
+                        <div className="table-scroll">
+                          <table className="hour-table">
+                            <thead>
+                              <tr><th>Tid</th><th>Vind</th><th>Kast</th><th>Bølge</th><th>Strøm</th><th>Trykk</th></tr>
+                            </thead>
+                            <tbody>
+                              {points.filter((_, i) => i % 3 === 0).map((point) => (
+                                <tr key={point.time}>
+                                  <td>{formatClock(point.time)}</td>
+                                  <td>{formatNbNumber(point.windSpeed)}</td>
+                                  <td>{formatNbNumber(point.windGust)}</td>
+                                  <td>{point.waveHeight == null ? "–" : formatNbNumber(point.waveHeight)}</td>
+                                  <td>{point.currentSpeed == null ? "–" : formatNbNumber(point.currentSpeed, 2)}</td>
+                                  <td>{formatNbNumber(point.pressure, 0)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
+                  );
+                })}
+              </section>
+            </>
+          )}
+
+          {view === "kart" && (
+            <section className="map-shell" data-testid="kart-view">
+              <div className="map-float-tools">
+                {([
+                  ["wind", "Vind"],
+                  ["wave", "Bølger"],
+                  ["current", "Strøm"],
+                  ["off", "Av"],
+                ] as Array<[Overlay, string]>).map(([id, label]) => (
+                  <button key={id} className={`chip ${overlay === id ? "active" : ""}`} onClick={() => setOverlay(id)}>
+                    {label}
+                  </button>
+                ))}
+                <button className={`chip ${darkChart ? "active" : ""}`} onClick={() => setDarkChart((v) => !v)}>
+                  {darkChart ? "Mørkt sjøkart" : "Sjøkart"}
+                </button>
+                <button className={`chip ${routeMode ? "active" : ""}`} onClick={() => setRouteMode((v) => !v)}>
+                  Rutevær
+                </button>
+                {route.length > 0 && (
+                  <button className="chip" onClick={() => setRoute([])}>Nullstill rute</button>
+                )}
+              </div>
+              <SeaMap
+                lat={place.lat}
+                lon={place.lon}
+                dark={darkChart}
+                overlay={overlay}
+                grid={grid}
+                timeIndex={timeIndex}
+                route={route}
+                onPick={onMapPick}
+                onViewport={onViewport}
+              />
+              {hud && (
+                <div className="map-hud" data-testid="map-hud">
+                  <strong>{coordLabel(hud.lat, hud.lon)}</strong>
+                  {hud.loading && <div className="tiny">Henter punktvarsel…</div>}
+                  {hud.bundle && (
+                    <>
+                      <div>Vind {formatNbNumber(hud.bundle.hourly[0]?.windSpeed)} m/s · kast {formatNbNumber(hud.bundle.hourly[0]?.windGust)}</div>
+                      <div>Bølge {hud.bundle.ocean.available ? `${formatNbNumber(hud.bundle.hourly[0]?.waveHeight)} m` : "–"} · sjø {formatNbNumber(hud.bundle.hourly[0]?.seaTemp)} °C</div>
+                      <div>Strøm {hud.bundle.ocean.available ? `${formatNbNumber(hud.bundle.hourly[0]?.currentSpeed, 2)} m/s` : "–"}</div>
+                      <div className={`hero-badge ${hudVerdict?.level ?? "obs"}`}>{hudVerdict?.title ?? "–"}</div>
+                      <button
+                        className="btn btn-primary"
+                        onClick={() => {
+                          void pickCoords(hud.lat, hud.lon, "map");
+                          setHud(null);
+                          setView("varsel");
+                        }}
+                      >
+                        Velg som hovedpunkt
+                      </button>
+                    </>
                   )}
                 </div>
-              );
-            })}
-          </section>
-        )}
-
-        {view === "vindu" && (
-          <section className="panel">
-            <h2>Beste værvindu</h2>
-            <p className="meta">Sammenhengende perioder på minst tre timer der vind, kast og bølger holder seg under dine grenser de neste 7–10 dagene. MET oppgir kast bare de første døgnene; senere vinduer bruker vind og bølger når kast mangler.</p>
-            <div className="limits-grid" style={{ marginTop: 12 }}>
-              {windows.length === 0 && <div className="info-banner">Ingen sammenhengende værvindu innenfor grensene i perioden.</div>}
-              {windows.map((window) => (
-                <article className="window-card" key={`${window.start}-${window.end}`}>
-                  <strong>{formatDayShort(window.start)} {formatClock(window.start)} – {formatDayShort(window.end)} {formatClock(window.end)}</strong>
-                  <div className="window-meta tiny">
-                    <span>{window.hours} timer</span>
-                    <span>Maks vind {formatNbNumber(window.peakWind)} m/s</span>
-                    <span>Maks kast {window.peakGust == null ? "ikke i langtidsvarsel" : `${formatNbNumber(window.peakGust)} m/s`}</span>
-                    <span>Maks bølge {window.peakWave == null ? "utenfor ocean-perioden" : `${formatNbNumber(window.peakWave)} m`}</span>
+              )}
+              {route.length >= 2 && (
+                <div className="route-card">
+                  <strong>Rutevær · {formatNbNumber(routePlan.totalNm)} nm</strong>
+                  <div className="tiny">
+                    ETA {routePlan.etaHours == null ? "–" : `${formatNbNumber(routePlan.etaHours, 1)} t`} ved {formatNbNumber(limits.cruiseSpeedKn, 1)} kn
                   </div>
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
+                  {routePlan.legs.map((leg, i) => (
+                    <div key={`${leg.from.lat}-${i}`} className={routePlan.roughest === i ? "route-leg rough" : "route-leg"}>
+                      Etappe {i + 1}: {formatNbNumber(leg.distanceNm)} nm · vind {formatNbNumber(leg.windSpeed)} m/s
+                      {leg.headwind != null ? ` · motvind ${formatNbNumber(leg.headwind)} m/s` : ""}
+                      {leg.beamSea ? " · tverr sjø" : ""}
+                      {leg.waveHeight != null ? ` · bølge ${formatNbNumber(leg.waveHeight)} m` : ""}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="time-scrubber" data-testid="time-scrubber">
+                <button className="btn" onClick={() => setPlaying((v) => !v)}>{playing ? "Pause" : "Spill"}</button>
+                <input
+                  type="range"
+                  min={0}
+                  max={47}
+                  value={timeIndex}
+                  onChange={(e) => setTimeIndex(Number(e.target.value))}
+                  aria-label="Tidslinje 48 timer"
+                />
+                <span className="tiny">{bundle?.hourly[timeIndex] ? formatClock(bundle.hourly[timeIndex].time) : `+${timeIndex} t`}</span>
+              </div>
+            </section>
+          )}
 
-        {view === "bat" && (
-          <section className="panel">
-            <h2>Båtprofil og personlige grenser</h2>
-            <p className="meta">Dette er dine egne planleggingsgrenser for turvurdering og værvindu. De er ikke offisielle sikkerhetsgrenser.</p>
-            <div className="preset-row" style={{ margin: "12px 0" }}>
-              <button className={`chip ${limits.preset === "sjark" ? "active" : ""}`} onClick={() => applyPreset("sjark")}>Sjark (&lt; 11 m)</button>
-              <button className={`chip ${limits.preset === "kystsjark" ? "active" : ""}`} onClick={() => applyPreset("kystsjark")}>Kystsjark (11–15 m)</button>
-              <button className={`chip ${limits.preset === "fartoy" ? "active" : ""}`} onClick={() => applyPreset("fartoy")}>Fartøy (15 m+)</button>
-            </div>
-            <div className="limits-grid">
-              <label>Maks vind {formatNbNumber(limits.maxWind)} m/s
-                <input type="range" min={4} max={25} step={0.5} value={limits.maxWind} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxWind: Number(e.target.value) })} />
-              </label>
-              <label>Maks kast {formatNbNumber(limits.maxGust)} m/s
-                <input type="range" min={6} max={30} step={0.5} value={limits.maxGust} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxGust: Number(e.target.value) })} />
-              </label>
-              <label>Maks bølgehøyde {formatNbNumber(limits.maxWave)} m
-                <input type="range" min={0.5} max={6} step={0.1} value={limits.maxWave} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxWave: Number(e.target.value) })} />
-              </label>
-            </div>
-          </section>
-        )}
+          {view === "tidevann" && bundle && (
+            <>
+              <TideInstrument tide={bundle.tide} />
+              <section className="panel">
+                <h2>Neste flo og fjære</h2>
+                <div className="stat-grid">
+                  <div className="stat"><div className="label">Neste flo</div><div className="value">{bundle.tide.nextHigh ? formatClock(bundle.tide.nextHigh.time) : "–"}</div><div className="sub">{formatCountdown(bundle.tide.nextHigh?.time)}</div></div>
+                  <div className="stat"><div className="label">Neste fjære</div><div className="value">{bundle.tide.nextLow ? formatClock(bundle.tide.nextLow.time) : "–"}</div><div className="sub">{formatCountdown(bundle.tide.nextLow?.time)}</div></div>
+                  <div className="stat"><div className="label">Tidevannsforskjell</div><div className="value">{bundle.tide.available ? `${formatNbNumber((bundle.tide.nextHigh?.valueCm ?? 0) - (bundle.tide.nextLow?.valueCm ?? 0), 0)} cm` : "–"}</div><div className="sub">{bundle.tide.stationName ?? "Kartverket"}</div></div>
+                </div>
+              </section>
+              <section className="panel" data-testid="moon-panel">
+                <h2>Månefase og dagslys</h2>
+                <p>{moon.name} · {formatNbNumber(moon.illumination * 100, 0)} % belyst</p>
+                <p className="meta">{moon.tideKind === "spring" ? "Springflo" : moon.tideKind === "neap" ? "Nippflo" : "Mellom spring og nipp"}</p>
+                <div className="daylight-bar" aria-label="Dagslys, skumring og mørketid">
+                  {daylight.map((slot) => (
+                    <span key={slot.hour} className={`daylight-cell ${slot.phase}`} title={`${slot.hour}:00 ${slot.label}`} />
+                  ))}
+                </div>
+              </section>
+              <section className="panel" data-testid="grounds-table">
+                <h2>Sammenlign felt og havner</h2>
+                {favorites.length === 0 && <p className="meta">Lagre favoritter for å sammenligne felt side om side.</p>}
+                <div className="table-scroll">
+                  <table className="hour-table">
+                    <thead>
+                      <tr><th>Sted</th><th>Vind</th><th>Kast</th><th>Bølge</th><th>Strøm</th><th>Varsel</th></tr>
+                    </thead>
+                    <tbody>
+                      {favorites.map((spot) => {
+                        const snap = snapshots[spot.id];
+                        return (
+                          <tr key={spot.id}>
+                            <td>
+                              <button className="linkish" onClick={() => applyPlace({ id: spot.id, name: spot.name, subtitle: "Favoritt", lat: spot.lat, lon: spot.lon, source: "favorite" })}>
+                                {spot.name}
+                              </button>
+                            </td>
+                            <td>{formatNbNumber(snap?.windSpeed)}</td>
+                            <td>{formatNbNumber(snap?.windGust)}</td>
+                            <td>{snap?.oceanAvailable ? formatNbNumber(snap.waveHeight) : "–"}</td>
+                            <td>{snap?.currentSpeed == null ? "–" : formatNbNumber(snap.currentSpeed, 2)}</td>
+                            <td>{snap?.alertCount ? `${snap.alertCount} varsel` : "Ingen"}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </>
+          )}
 
-        <p className="tiny">Kilder: MET Norway Locationforecast 2.0, Oceanforecast 2.0 og MetAlerts 2.0 · Kartverket sjøkart og tidevann · Stedsnavn fra Kartverket / OpenStreetMap.</p>
-      </main>
+          {view === "bat" && (
+            <section className="panel">
+              <h2>Båtprofil og broinnstillinger</h2>
+              <div className="preset-row" style={{ margin: "12px 0" }}>
+                <button className={`chip ${limits.preset === "sjark" ? "active" : ""}`} onClick={() => updateLimits({ ...BOAT_PRESETS.sjark })}>Sjark</button>
+                <button className={`chip ${limits.preset === "kystsjark" ? "active" : ""}`} onClick={() => updateLimits({ ...BOAT_PRESETS.kystsjark })}>Kystsjark</button>
+                <button className={`chip ${limits.preset === "fartoy" ? "active" : ""}`} onClick={() => updateLimits({ ...BOAT_PRESETS.fartoy })}>Fartøy</button>
+              </div>
+              <div className="limits-grid">
+                <label>Maks vind {formatNbNumber(limits.maxWind)} m/s
+                  <input type="range" min={4} max={25} step={0.5} value={limits.maxWind} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxWind: Number(e.target.value) })} />
+                </label>
+                <label>Maks kast {formatNbNumber(limits.maxGust)} m/s
+                  <input type="range" min={6} max={30} step={0.5} value={limits.maxGust} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxGust: Number(e.target.value) })} />
+                </label>
+                <label>Maks bølgehøyde {formatNbNumber(limits.maxWave)} m
+                  <input type="range" min={0.5} max={6} step={0.1} value={limits.maxWave} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxWave: Number(e.target.value) })} />
+                </label>
+                <label>Marsjfart {formatNbNumber(limits.cruiseSpeedKn, 1)} kn
+                  <input type="range" min={4} max={18} step={0.5} value={limits.cruiseSpeedKn} onChange={(e) => updateLimits({ ...limits, preset: "custom", cruiseSpeedKn: Number(e.target.value) })} />
+                </label>
+              </div>
+              <h2 style={{ marginTop: 18 }}>Tema</h2>
+              <div className="preset-row">
+                <button className={`chip ${theme === "nattbro" ? "active" : ""}`} onClick={() => setTheme("nattbro")}>Nattbro</button>
+                <button className={`chip ${theme === "rodnatt" ? "active" : ""}`} onClick={() => setTheme("rodnatt")}>Rødt nattlys</button>
+                <button className={`chip ${theme === "dagslys" ? "active" : ""}`} onClick={() => setTheme("dagslys")}>Dagslys</button>
+              </div>
+            </section>
+          )}
+
+          <p className="tiny">Kilder: MET Norway Locationforecast 2.0, Oceanforecast 2.0 og MetAlerts 2.0 · Kartverket sjøkart og tidevann · Stedsnavn fra Kartverket / OpenStreetMap.</p>
+        </main>
+      </div>
 
       <nav className="bottom-nav" aria-label="Hovedmeny">
-        {([
-          ["bro", "Bro"],
-          ["kart", "Kart"],
-          ["dogn", "Døgn"],
-          ["vindu", "Vindu"],
-          ["bat", "Båt"],
-        ] as Array<[View, string]>).map(([id, label]) => (
-          <button key={id} className={`nav-btn ${view === id ? "active" : ""}`} onClick={() => setView(id)}>
-            {label}
-          </button>
-        ))}
+        {nav}
       </nav>
     </div>
   );

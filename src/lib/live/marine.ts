@@ -47,6 +47,7 @@ function densifyHourly(forecast: HourlyPoint[], oceanTimes: string[]): HourlyPoi
       symbol: prev.symbol,
       waveHeight: null,
       waveDir: null,
+      wavePeriod: null,
       seaTemp: null,
       currentSpeed: null,
       currentDir: null,
@@ -144,8 +145,10 @@ export async function loadSnapshot(lat: number, lon: number): Promise<Snapshot> 
     windGust: now?.windGust ?? null,
     windDir: now?.windDir ?? null,
     waveHeight: now?.waveHeight ?? null,
+    currentSpeed: now?.currentSpeed ?? null,
     oceanAvailable: bundle.ocean.available,
     alertCount: bundle.alerts.length,
     worstAlert: worst,
+    verdict: null,
   };
 }

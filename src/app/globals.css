@@ -363,11 +363,15 @@ img, svg { display: block; max-width: 100%; }
 .limits-grid input[type="range"] { width: 100%; }
 .preset-row { display: flex; flex-wrap: wrap; gap: 8px; }
 
+.side-nav { display: none; }
+.app-main { min-width: 0; }
+.mobile-brand { display: flex; }
+
 .bottom-nav {
   position: sticky;
   bottom: 0;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 4px;
   padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
   background: color-mix(in srgb, var(--bg) 90%, transparent);
@@ -640,7 +644,125 @@ img, svg { display: block; max-width: 100%; }
   background: var(--brass);
 }
 
-@media (min-width: 980px) {
+.window-summary { margin: 0 0 10px; font-size: 1.05rem; }
+.window-bar { display: flex; gap: 1px; height: 18px; border-radius: 99px; overflow: hidden; }
+.window-cell { flex: 1; }
+.window-cell.go { background: var(--go); }
+.window-cell.obs { background: var(--obs); }
+.window-cell.stay { background: var(--stop); }
+
+.map-shell {
+  position: relative;
+  min-height: calc(100dvh - 220px);
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.map-shell .sea-map { height: calc(100dvh - 280px); min-height: 420px; }
+.map-float-tools {
+  position: absolute;
+  z-index: 500;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.map-hud, .route-card {
+  position: absolute;
+  z-index: 520;
+  left: 10px;
+  right: 10px;
+  bottom: 78px;
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+  backdrop-filter: blur(14px);
+}
+.route-card { bottom: 150px; max-height: 180px; overflow: auto; }
+.route-leg.rough { color: var(--stop); }
+.time-scrubber {
+  position: absolute;
+  z-index: 530;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: center;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 8px 10px;
+}
+.dark-chart .leaflet-tile { filter: brightness(0.55) saturate(0.7) contrast(1.15); }
+.daylight-bar { display: flex; height: 16px; border-radius: 99px; overflow: hidden; margin-top: 10px; }
+.daylight-cell { flex: 1; background: #1b3144; }
+.daylight-cell.day, .daylight-cell.midnight-sun { background: #f0d48a; }
+.daylight-cell.civil, .daylight-cell.nautical { background: #6d87a0; }
+.daylight-cell.polar-night, .daylight-cell.night { background: #0b1722; }
+.linkish { background: none; border: 0; padding: 0; color: var(--cyan); text-align: left; }
+
+[data-theme="rodnatt"] {
+  --bg: #050101;
+  --bg-2: #0a0202;
+  --panel: #120404;
+  --panel-2: #1a0606;
+  --inset: #0c0202;
+  --line: rgba(255, 59, 48, 0.18);
+  --hairline: rgba(255, 59, 48, 0.22);
+  --line-strong: rgba(255, 59, 48, 0.45);
+  --text: #ff3b30;
+  --muted: #b91c1c;
+  --faint: #7f1d1d;
+  --cyan: #ff3b30;
+  --cyan-dim: rgba(255, 59, 48, 0.14);
+  --brass: #ff6b63;
+  --amber: #ff3b30;
+  --go: #ff6b63;
+  --obs: #ff3b30;
+  --stop: #ff8a84;
+  --wind: #ff3b30;
+  --wave: #ff6b63;
+  --current: #b91c1c;
+  --shadow: none;
+  --chart-grid: rgba(255, 59, 48, 0.16);
+  --map-filter: grayscale(1) sepia(1) hue-rotate(-30deg) saturate(4) brightness(0.55);
+  --hero-text: #ff3b30;
+  --hero-muted: #b91c1c;
+  color-scheme: dark;
+}
+[data-theme="rodnatt"] body,
+[data-theme="rodnatt"] .ocean-hero-glass,
+[data-theme="rodnatt"] .hero-badge,
+[data-theme="rodnatt"] .hero-numbers div {
+  color: #ff3b30;
+}
+[data-theme="rodnatt"] .leaflet-tile { filter: var(--map-filter); }
+
+@media (min-width: 1024px) {
+  .app-shell {
+    grid-template-columns: 220px 1fr;
+    grid-template-rows: 1fr;
+  }
+  .side-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: 18px 14px;
+    border-right: 1px solid var(--line);
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+  }
+  .side-nav-links { display: grid; gap: 8px; }
+  .mobile-brand { display: none; }
   .main { padding: 18px 22px 28px; }
   .hero-grid { grid-template-columns: 1.1fr 0.9fr; }
   .bridge-grid { grid-template-columns: 1.2fr 0.8fr; }
@@ -648,10 +770,13 @@ img, svg { display: block; max-width: 100%; }
   .bottom-nav { display: none; }
   .desktop-nav { display: flex; gap: 8px; }
   .sea-map { height: 680px; }
+  .map-shell .sea-map { height: calc(100dvh - 240px); }
   .hour-col { flex-basis: 76px; }
+  .view-kart .topbar { display: none; }
+  .view-kart .main { padding: 12px; }
 }
 
-@media (max-width: 979px) {
+@media (max-width: 1023px) {
   .desktop-nav { display: none; }
   .day-head { grid-template-columns: 1fr; }
   .tide-layout { grid-template-columns: 1fr; }
@@ -659,6 +784,11 @@ img, svg { display: block; max-width: 100%; }
   .brand p { display: none; }
   .place-row .tiny { display: none; }
   .topbar .toolbar[style] { margin-top: 8px !important; }
+  .view-kart .topbar .chip-row,
+  .view-kart .place-row { display: none; }
+  .view-kart .main { padding: 0 0 84px; }
+  .view-kart .map-shell { border-radius: 0; min-height: calc(100dvh - 168px); }
+  .view-kart .map-shell .sea-map { height: calc(100dvh - 168px); }
 }
 
 [data-theme="dagslys"] .leaflet-tile { filter: none; }

@@ -52,6 +52,7 @@ export async function loadLocationForecast(lat: number, lon: number): Promise<{
       symbol,
       waveHeight: null,
       waveDir: null,
+      wavePeriod: null,
       seaTemp: null,
       currentSpeed: null,
       currentDir: null,

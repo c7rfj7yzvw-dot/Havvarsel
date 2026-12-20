@@ -115,9 +115,9 @@ export const COASTAL_PRESETS: Place[] = [
 ];
 
 export const BOAT_PRESETS: Record<Exclude<BoatPresetId, "custom">, BoatLimits> = {
-  sjark: { preset: "sjark", maxWind: 10, maxGust: 14, maxWave: 1.5 },
-  kystsjark: { preset: "kystsjark", maxWind: 12, maxGust: 17, maxWave: 2.2 },
-  fartoy: { preset: "fartoy", maxWind: 15, maxGust: 20, maxWave: 3.0 },
+  sjark: { preset: "sjark", maxWind: 10, maxGust: 14, maxWave: 1.5, cruiseSpeedKn: 8 },
+  kystsjark: { preset: "kystsjark", maxWind: 12, maxGust: 17, maxWave: 2.2, cruiseSpeedKn: 9 },
+  fartoy: { preset: "fartoy", maxWind: 15, maxGust: 20, maxWave: 3.0, cruiseSpeedKn: 11 },
 };
 
 export const DEFAULT_LIMITS: BoatLimits = { ...BOAT_PRESETS.sjark };

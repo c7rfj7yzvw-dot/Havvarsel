@@ -1,4 +1,4 @@
-export type ThemeName = "nattbro" | "dagslys";
+export type ThemeName = "nattbro" | "rodnatt" | "dagslys";
 
 export type VerdictLevel = "go" | "obs" | "stay";
 
@@ -9,6 +9,7 @@ export type BoatLimits = {
   maxWind: number;
   maxGust: number;
   maxWave: number;
+  cruiseSpeedKn: number;
 };
 
 export type Place = {
@@ -41,6 +42,7 @@ export type HourlyPoint = {
   symbol: string | null;
   waveHeight: number | null;
   waveDir: number | null;
+  wavePeriod: number | null;
   seaTemp: number | null;
   currentSpeed: number | null;
   currentDir: number | null;
@@ -127,9 +129,11 @@ export type Snapshot = {
   windGust: number | null;
   windDir: number | null;
   waveHeight: number | null;
+  currentSpeed: number | null;
   oceanAvailable: boolean;
   alertCount: number;
   worstAlert: AlertSeverity | null;
+  verdict: "go" | "obs" | "stay" | null;
 };
 
 export type SearchHit = {
