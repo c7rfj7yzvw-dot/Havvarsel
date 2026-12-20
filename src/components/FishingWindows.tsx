@@ -26,7 +26,7 @@ export function FishingWindows({ hourly, limits, oceanAvailable }: Props) {
   }
 
   const summary = best
-    ? `Beste vindu: ${formatDayShort(hours[best.start].time)} ${formatClock(hours[best.start].time)}–${formatClock(hours[best.end - 1].time)} (${best.end - best.start}t)`
+    ? `Beste vindu: ${formatDayShort(hours[best.start].time)} ${formatClock(hours[best.start].time)}–${formatDayShort(hours[best.end - 1].time)} ${formatClock(hours[best.end - 1].time)} (${best.end - best.start}t)`
     : "Ingen sammenhengende grønt vindu de neste tre døgnene.";
 
   return (

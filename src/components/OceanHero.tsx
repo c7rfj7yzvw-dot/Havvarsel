@@ -91,10 +91,11 @@ export function OceanHero(props: Props) {
       const night = solar.elevation < -0.8;
       const dusk = solar.elevation >= -6 && solar.elevation < 6;
       const dayTheme = p.theme === "dagslys";
+      const redNight = p.theme === "rodnatt";
 
-      const skyTop = night ? (dayTheme ? "#7fa3b6" : "#03080f") : dayTheme ? "#8eb9cf" : dusk ? "#16344c" : "#0b2a44";
-      const skyMid = night ? (dayTheme ? "#b7cdd8" : "#0a1c2c") : dayTheme ? "#c5dbe6" : dusk ? "#2a5470" : "#164866";
-      const sea = night ? (dayTheme ? "#6f97a6" : "#04141c") : dayTheme ? "#3d7d90" : "#072430";
+      const skyTop = redNight ? "#050101" : night ? (dayTheme ? "#7fa3b6" : "#03080f") : dayTheme ? "#8eb9cf" : dusk ? "#16344c" : "#0b2a44";
+      const skyMid = redNight ? "#120404" : night ? (dayTheme ? "#b7cdd8" : "#0a1c2c") : dayTheme ? "#c5dbe6" : dusk ? "#2a5470" : "#164866";
+      const sea = redNight ? "#1a0606" : night ? (dayTheme ? "#6f97a6" : "#04141c") : dayTheme ? "#3d7d90" : "#072430";
 
       const sky = ctx.createLinearGradient(0, 0, 0, h);
       sky.addColorStop(0, skyTop);

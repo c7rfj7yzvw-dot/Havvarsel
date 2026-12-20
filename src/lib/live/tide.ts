@@ -125,7 +125,7 @@ export async function loadTide(lat: number, lon: number): Promise<TideBundle> {
       else if (current.valueCm - later.valueCm > 1) trend = "falling";
     }
 
-    const upcoming = extremes.filter((item) => new Date(item.time).getTime() >= nowMs - 15 * 60 * 1000);
+    const upcoming = extremes.filter((item) => new Date(item.time).getTime() >= nowMs);
     const nextHigh = upcoming.find((item) => item.kind === "high") ?? null;
     const nextLow = upcoming.find((item) => item.kind === "low") ?? null;
 

@@ -64,8 +64,10 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
       const state = live.current;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
-      ctx.fillStyle = "rgba(4, 10, 16, 0.08)";
+      ctx.globalCompositeOperation = "destination-in";
+      ctx.fillStyle = "rgba(0, 0, 0, 0.86)";
       ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = "source-over";
       if (state.enabled && state.grid.length >= 4) {
         ctx.lineCap = "round";
         for (const p of particles) {
