@@ -503,7 +503,7 @@ img, svg { display: block; max-width: 100%; }
   font-variant-numeric: tabular-nums;
 }
 .hero-verdict { display: grid; gap: 8px; }
-.hero-verdict-copy { font-size: 0.9rem; line-height: 1.4; }
+.hero-verdict-copy { font-size: 0.9rem; line-height: 1.45; word-spacing: 0.06em; }
 .hero-details-toggle {
   justify-self: start;
   border: 0;

@@ -69,7 +69,7 @@ export function assessTrip(
       const ratio = current / check.limit;
       if (ratio > worstRatio) {
         worstRatio = ratio;
-        worstParam = `${check.label} ${formatNbNumber(current)} ${check.unit} mot grense ${formatNbNumber(check.limit)} ${check.unit}`;
+        worstParam = `${check.label} ${formatNbNumber(current)}\u00a0${check.unit} mot grense ${formatNbNumber(check.limit)}\u00a0${check.unit}`;
       }
       if (current > check.limit) {
         level = "stay";
