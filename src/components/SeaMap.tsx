@@ -40,7 +40,7 @@ export function SeaMap({ lat, lon, dark, overlay, grid, timeIndex, route, onPick
 
   useEffect(() => {
     if (!ref.current || mapRef.current) return;
-    const map = L.map(ref.current, { zoomControl: true, attributionControl: true }).setView([lat, lon], 8);
+    const map = L.map(ref.current, { zoomControl: false, attributionControl: false }).setView([lat, lon], 8);
     const tiles = L.tileLayer(CHART_LAYERS.sjokartraster.url, {
       minZoom: 3,
       maxZoom: 18,
@@ -106,6 +106,10 @@ export function SeaMap({ lat, lon, dark, overlay, grid, timeIndex, route, onPick
   return (
     <div className={`sea-map-stage ${dark ? "dark-chart" : ""}`}>
       <div ref={ref} className="sea-map" data-testid="sea-map" />
+      <div className="map-zoom">
+        <button type="button" aria-label="Zoom inn" onClick={() => mapRef.current?.zoomIn()}>+</button>
+        <button type="button" aria-label="Zoom ut" onClick={() => mapRef.current?.zoomOut()}>−</button>
+      </div>
       <MapWindOverlay
         enabled={overlay !== "off"}
         mode={overlay === "off" ? "wind" : overlay}

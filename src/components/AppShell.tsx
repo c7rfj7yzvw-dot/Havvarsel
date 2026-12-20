@@ -57,6 +57,45 @@ import { TideInstrument } from "./TideInstrument";
 const SeaMap = dynamic(() => import("./SeaMap").then((mod) => mod.SeaMap), { ssr: false });
 
 type View = "varsel" | "kart" | "tidevann" | "bat";
+
+function NavIcon({ view }: { view: View }) {
+  const common = { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7 };
+  switch (view) {
+    case "varsel":
+      return (
+        <svg {...common} aria-hidden="true">
+          <path d="M4 15c2-4 4-6 8-6s6 2 8 6" />
+          <path d="M7 18h10" />
+          <circle cx="12" cy="7" r="2.2" />
+        </svg>
+      );
+    case "kart":
+      return (
+        <svg {...common} aria-hidden="true">
+          <path d="M4 6.5 9 4.5l6 2 5-2v13l-5 2-6-2-5 2z" />
+          <path d="M9 4.5v13M15 6.5v13" />
+        </svg>
+      );
+    case "tidevann":
+      return (
+        <svg {...common} aria-hidden="true">
+          <path d="M3 14c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2 2-2 4-2" />
+          <path d="M3 18c2 0 2-2 4-2s2 2 4 2 2-2 4-2 2 2 4 2 2-2 4-2" />
+        </svg>
+      );
+    case "bat":
+      return (
+        <svg {...common} aria-hidden="true">
+          <path d="M4 15h16l-2 4H6z" />
+          <path d="M12 15V6l6 5" />
+        </svg>
+      );
+    default: {
+      const exhaustive: never = view;
+      return exhaustive;
+    }
+  }
+}
 type Overlay = "wind" | "wave" | "current" | "off";
 
 function groupDays(hourly: HourlyPoint[]) {
@@ -98,6 +137,7 @@ export function AppShell() {
   const [routeMode, setRouteMode] = useState(false);
   const [route, setRoute] = useState<RouteWaypoint[]>([]);
   const [hud, setHud] = useState<{ lat: number; lon: number; bundle: MarineBundle | null; loading: boolean } | null>(null);
+  const [placeOpen, setPlaceOpen] = useState(false);
   const viewportTimer = useRef<number | null>(null);
 
   const applyPlace = useCallback((next: Place) => {
@@ -228,7 +268,6 @@ export function AppShell() {
   const moon = moonInfo();
   const daylight = daylightBar(place.lat, place.lon);
   const routePlan = buildRoute(route, limits.cruiseSpeedKn, liveNow);
-  const hudVerdict = hud?.bundle ? assessTrip(hud.bundle.hourly, hud.bundle.alerts, limits, hud.bundle.ocean.available) : null;
 
   const pickCoords = async (lat: number, lon: number, source: Place["source"] = "map") => {
     let name = source === "gps" ? "Min posisjon" : "Valgt punkt";
@@ -252,7 +291,7 @@ export function AppShell() {
     });
   };
 
-  const useGps = () => {
+  const locateGps = () => {
     if (!navigator.geolocation) {
       setGpsNote("GPS er ikke tilgjengelig i denne nettleseren.");
       return;
@@ -302,18 +341,19 @@ export function AppShell() {
       .catch(() => setHud({ lat, lon, bundle: null, loading: false }));
   };
 
-  const nav = (
-    [
-      ["varsel", "Varsel"],
-      ["kart", "Kart"],
-      ["tidevann", "Tidevann"],
-      ["bat", "Båt"],
-    ] as Array<[View, string]>
-  ).map(([id, label]) => (
+  const navItems: Array<[View, string]> = [
+    ["varsel", "Varsel"],
+    ["kart", "Kart"],
+    ["tidevann", "Tidevann"],
+    ["bat", "Båt"],
+  ];
+  const nav = navItems.map(([id, label]) => (
     <button key={id} className={`nav-btn ${view === id ? "active" : ""}`} onClick={() => setView(id)}>
-      {label}
+      <NavIcon view={id} />
+      <span>{label}</span>
     </button>
   ));
+  const isFavorite = favorites.some((spot) => Math.abs(spot.lat - place.lat) < 0.001 && Math.abs(spot.lon - place.lon) < 0.001);
 
   return (
     <div className={`app-shell view-${view}`}>
@@ -330,76 +370,92 @@ export function AppShell() {
       </aside>
 
       <div className="app-main">
-        <header className="topbar">
-          <div className="brand-row">
-            <div className="brand mobile-brand">
-              <div className="brand-mark">HV</div>
-              <div>
-                <h1>Havvarsel</h1>
-                <p className="tiny">{place.name}</p>
+        <header className="topbar slim-topbar">
+          <button className="place-pill" onClick={() => setPlaceOpen(true)} aria-haspopup="dialog">
+            <strong>{place.name}</strong>
+            <span>{place.subtitle} · {coordLabel(place.lat, place.lon)}</span>
+          </button>
+          <div className="toolbar">
+            <button className="icon-btn" onClick={locateGps} aria-label="Min posisjon">⌖</button>
+            <button className={`icon-btn ${isFavorite ? "active" : ""}`} onClick={toggleFavorite} aria-label={isFavorite ? "Fjern favoritt" : "Lagre favoritt"}>
+              {isFavorite ? "★" : "☆"}
+            </button>
+          </div>
+        </header>
+        {placeOpen && (
+          <div className="place-sheet" role="dialog" aria-label="Stedsvelger">
+            <div className="place-sheet-card">
+              <div className="brand-row">
+                <strong>Stedsvelger</strong>
+                <button className="btn" onClick={() => setPlaceOpen(false)}>Lukk</button>
               </div>
-            </div>
-            <div className="toolbar">
-              <button className="btn" onClick={useGps}>Min posisjon</button>
-              <button className="btn" onClick={toggleFavorite}>
-                {favorites.some((spot) => Math.abs(spot.lat - place.lat) < 0.001 && Math.abs(spot.lon - place.lon) < 0.001)
-                  ? "Favoritt"
-                  : "Lagre"}
-              </button>
-            </div>
-          </div>
-          <div className="place-row">
-            <div>
-              <div className="place-name">{place.name}</div>
-              <div className="meta">{place.subtitle} · {coordLabel(place.lat, place.lon)}</div>
-            </div>
-          </div>
-          <div className="toolbar" style={{ marginTop: 8 }}>
-            <div className="search-wrap">
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Søk havn, fjord, øy eller sted"
-                aria-label="Søk etter sted"
-              />
-              {hits.length > 0 && (
-                <div className="search-hits">
-                  {hits.map((hit) => (
+              <div className="search-wrap">
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Søk havn, fjord, øy eller sted"
+                  aria-label="Søk etter sted"
+                />
+                {hits.length > 0 && (
+                  <div className="search-hits">
+                    {hits.map((hit) => (
+                      <button
+                        key={`${hit.source}-${hit.name}-${hit.lat}`}
+                        onClick={() => {
+                          applyPlace({
+                            id: `search-${hit.lat}-${hit.lon}`,
+                            name: hit.name,
+                            subtitle: hit.subtitle,
+                            lat: hit.lat,
+                            lon: hit.lon,
+                            source: "search",
+                          });
+                          setQuery("");
+                          setHits([]);
+                          setPlaceOpen(false);
+                        }}
+                      >
+                        <strong>{hit.name}</strong>
+                        <div className="tiny">{hit.subtitle}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button className="btn btn-primary" onClick={() => { locateGps(); setPlaceOpen(false); }}>Min posisjon</button>
+              {favorites.length > 0 && (
+                <div className="chip-row">
+                  {favorites.map((spot) => (
                     <button
-                      key={`${hit.source}-${hit.name}-${hit.lat}`}
+                      key={spot.id}
+                      className="chip"
                       onClick={() => {
-                        applyPlace({
-                          id: `search-${hit.lat}-${hit.lon}`,
-                          name: hit.name,
-                          subtitle: hit.subtitle,
-                          lat: hit.lat,
-                          lon: hit.lon,
-                          source: "search",
-                        });
-                        setQuery("");
-                        setHits([]);
+                        applyPlace({ id: spot.id, name: spot.name, subtitle: "Favoritt", lat: spot.lat, lon: spot.lon, source: "favorite" });
+                        setPlaceOpen(false);
                       }}
                     >
-                      <strong>{hit.name}</strong>
-                      <div className="tiny">{hit.subtitle}</div>
+                      {spot.name}
                     </button>
                   ))}
                 </div>
               )}
+              <div className="chip-row">
+                {COASTAL_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    className={`chip ${place.id === preset.id ? "active" : ""}`}
+                    onClick={() => {
+                      applyPlace(preset);
+                      setPlaceOpen(false);
+                    }}
+                  >
+                    {preset.name}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-          <div className="chip-row">
-            {COASTAL_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                className={`chip ${place.id === preset.id ? "active" : ""}`}
-                onClick={() => applyPlace(preset)}
-              >
-                {preset.name}
-              </button>
-            ))}
-          </div>
-        </header>
+        )}
 
         <main className="main">
           {gpsNote && <div className="info-banner">{gpsNote}</div>}
@@ -514,7 +570,7 @@ export function AppShell() {
                   </button>
                 ))}
                 <button className={`chip ${darkChart ? "active" : ""}`} onClick={() => setDarkChart((v) => !v)}>
-                  {darkChart ? "Mørkt sjøkart" : "Sjøkart"}
+                  {darkChart ? "Mørkt sjøkart" : "Lyst sjøkart"}
                 </button>
                 <button className={`chip ${routeMode ? "active" : ""}`} onClick={() => setRouteMode((v) => !v)}>
                   Rutevær
@@ -536,25 +592,25 @@ export function AppShell() {
               />
               {hud && (
                 <div className="map-hud" data-testid="map-hud">
-                  <strong>{coordLabel(hud.lat, hud.lon)}</strong>
-                  {hud.loading && <div className="tiny">Henter punktvarsel…</div>}
+                  <span>
+                    {coordLabel(hud.lat, hud.lon)}
+                    {hud.loading
+                      ? " · henter…"
+                      : hud.bundle
+                        ? ` · ${formatNbNumber(hud.bundle.hourly[0]?.windSpeed)} m/s (kast ${formatNbNumber(hud.bundle.hourly[0]?.windGust)}) · ${hud.bundle.ocean.available ? `${formatNbNumber(hud.bundle.hourly[0]?.waveHeight)} m` : "–"} · ${formatNbNumber(hud.bundle.hourly[0]?.seaTemp)}°C`
+                        : ""}
+                  </span>
                   {hud.bundle && (
-                    <>
-                      <div>Vind {formatNbNumber(hud.bundle.hourly[0]?.windSpeed)} m/s · kast {formatNbNumber(hud.bundle.hourly[0]?.windGust)}</div>
-                      <div>Bølge {hud.bundle.ocean.available ? `${formatNbNumber(hud.bundle.hourly[0]?.waveHeight)} m` : "–"} · sjø {formatNbNumber(hud.bundle.hourly[0]?.seaTemp)} °C</div>
-                      <div>Strøm {hud.bundle.ocean.available ? `${formatNbNumber(hud.bundle.hourly[0]?.currentSpeed, 2)} m/s` : "–"}</div>
-                      <div className={`hero-badge ${hudVerdict?.level ?? "obs"}`}>{hudVerdict?.title ?? "–"}</div>
-                      <button
-                        className="btn btn-primary"
-                        onClick={() => {
-                          void pickCoords(hud.lat, hud.lon, "map");
-                          setHud(null);
-                          setView("varsel");
-                        }}
-                      >
-                        Velg som hovedpunkt
-                      </button>
-                    </>
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => {
+                        void pickCoords(hud.lat, hud.lon, "map");
+                        setHud(null);
+                        setView("varsel");
+                      }}
+                    >
+                      Velg
+                    </button>
                   )}
                 </div>
               )}
@@ -671,10 +727,13 @@ export function AppShell() {
                 <button className={`chip ${theme === "rodnatt" ? "active" : ""}`} onClick={() => setTheme("rodnatt")}>Rødt nattlys</button>
                 <button className={`chip ${theme === "dagslys" ? "active" : ""}`} onClick={() => setTheme("dagslys")}>Dagslys</button>
               </div>
+              <p className="tiny source-note">Kilder: MET Norway · Kartverket sjøkart og tidevann · Stedsnavn fra Kartverket / OpenStreetMap.</p>
             </section>
           )}
 
-          <p className="tiny">Kilder: MET Norway Locationforecast 2.0, Oceanforecast 2.0 og MetAlerts 2.0 · Kartverket sjøkart og tidevann · Stedsnavn fra Kartverket / OpenStreetMap.</p>
+          {view !== "kart" && (
+            <p className="tiny">Kilder: MET Norway Locationforecast 2.0, Oceanforecast 2.0 og MetAlerts 2.0 · Kartverket sjøkart og tidevann · Stedsnavn fra Kartverket / OpenStreetMap.</p>
+          )}
         </main>
       </div>
 

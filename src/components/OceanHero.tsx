@@ -58,6 +58,7 @@ export function OceanHero(props: Props) {
 
     let raf = 0;
     let running = true;
+    let frame = 0;
     const streaks: Particle[] = [];
     const drops: Particle[] = [];
 
@@ -87,6 +88,8 @@ export function OceanHero(props: Props) {
       const cloud = (p.cloud ?? 40) / 100;
       const fog = (p.fog ?? 0) / 100;
       const reduced = prefersReducedMotion();
+      if (!reduced) frame += 1;
+      const waves = p.oceanAvailable ? (p.waveHeight ?? 0.4) : Math.min(0.8, wind / 18);
 
       const night = solar.elevation < -0.8;
       const dusk = solar.elevation >= -6 && solar.elevation < 6;
@@ -140,15 +143,53 @@ export function OceanHero(props: Props) {
         ctx.fillRect(0, 0, w, h * 0.55);
       }
 
-      if (solar.auroraHint && !dayTheme) {
+      if (solar.auroraHint && !dayTheme && !redNight) {
         const aurora = ctx.createLinearGradient(0, 0, w, h * 0.4);
         aurora.addColorStop(0, "rgba(70, 220, 170, 0)");
-        aurora.addColorStop(0.4, "rgba(80, 230, 180, 0.08)");
-        aurora.addColorStop(0.7, "rgba(90, 160, 255, 0.07)");
+        aurora.addColorStop(0.4, "rgba(80, 230, 180, 0.10)");
+        aurora.addColorStop(0.7, "rgba(90, 160, 255, 0.08)");
         aurora.addColorStop(1, "rgba(70, 220, 170, 0)");
         ctx.fillStyle = aurora;
         ctx.fillRect(0, 0, w, h * 0.42);
       }
+
+      const horizon = h * 0.52;
+      const seaGrad = ctx.createLinearGradient(0, horizon, 0, h);
+      seaGrad.addColorStop(0, redNight ? "#2a0808" : dayTheme ? "#4f8ea0" : "#0a3140");
+      seaGrad.addColorStop(1, redNight ? "#0a0202" : dayTheme ? "#1d4e5e" : "#031018");
+      ctx.fillStyle = seaGrad;
+      ctx.fillRect(0, horizon, w, h - horizon);
+
+      const amp = 4 + waves * 7 + wind * 0.25;
+      const layers = [
+        { y: horizon + 8, a: amp * 0.55, f: 0.012, s: 0.018 + wind * 0.0015, color: redNight ? "rgba(255,90,80,0.28)" : "rgba(150, 210, 224, 0.38)" },
+        { y: horizon + 28, a: amp * 0.85, f: 0.016, s: 0.024 + wind * 0.0018, color: redNight ? "rgba(180,30,28,0.48)" : dayTheme ? "rgba(24, 84, 104, 0.42)" : "rgba(18, 92, 112, 0.62)" },
+        { y: horizon + 58, a: amp * 1.15, f: 0.01, s: 0.03 + wind * 0.002, color: redNight ? "rgba(90,12,12,0.7)" : dayTheme ? "rgba(12, 52, 68, 0.55)" : "rgba(6, 36, 50, 0.82)" },
+      ];
+      for (const layer of layers) {
+        ctx.beginPath();
+        ctx.moveTo(0, h);
+        for (let x = 0; x <= w; x += 4) {
+          const y =
+            layer.y +
+            Math.sin(x * layer.f + frame * layer.s) * layer.a +
+            Math.sin(x * layer.f * 1.7 + frame * layer.s * 1.3) * layer.a * 0.35;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(w, h);
+        ctx.closePath();
+        ctx.fillStyle = layer.color;
+        ctx.fill();
+      }
+      ctx.strokeStyle = redNight ? "rgba(255,120,110,0.28)" : "rgba(220, 240, 246, 0.22)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 4) {
+        const y = horizon + Math.sin(x * 0.014 + frame * 0.02) * (2 + waves * 2);
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
 
       const windTo = ((p.windDir ?? 0) + 180) % 360;
       const rad = ((windTo - 90) * Math.PI) / 180;
@@ -209,9 +250,9 @@ export function OceanHero(props: Props) {
         ctx.fillRect(0, 0, w, h);
       }
 
-      const shade = ctx.createLinearGradient(0, h * 0.28, 0, h);
+      const shade = ctx.createLinearGradient(0, h * 0.62, 0, h);
       shade.addColorStop(0, "rgba(4, 10, 16, 0)");
-      shade.addColorStop(1, dayTheme ? "rgba(16, 36, 48, 0.28)" : "rgba(3, 8, 14, 0.55)");
+      shade.addColorStop(1, dayTheme ? "rgba(16, 36, 48, 0.18)" : "rgba(3, 8, 14, 0.28)");
       ctx.fillStyle = shade;
       ctx.fillRect(0, 0, w, h);
 
