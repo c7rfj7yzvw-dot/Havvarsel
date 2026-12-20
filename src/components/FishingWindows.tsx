@@ -32,10 +32,7 @@ export function FishingWindows({ hourly, limits, oceanAvailable }: Props) {
   return (
     <section className="panel windows-panel" data-testid="fishing-windows">
       <h2>Beste fiskervindu</h2>
-      <p className="window-summary">
-        {best ? <span className="window-kicker">Beste vindu</span> : null}
-        <span>{summary}</span>
-      </p>
+      <p className="window-summary">{summary}</p>
       <div className="window-bar" role="img" aria-label="Go, obs og nei time for time">
         {levels.map((level, i) => (
           <span key={hours[i].time} className={`window-cell ${level}`} title={`${formatClock(hours[i].time)} · ${level}`} />

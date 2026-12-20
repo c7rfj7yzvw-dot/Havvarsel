@@ -20,6 +20,8 @@ type Particle = {
   py: number;
 };
 
+const PARTICLE_COUNT = 190;
+
 function fieldColor(speed: number, mode: Props["mode"]) {
   const stops =
     mode === "current"
@@ -59,11 +61,11 @@ function fieldColor(speed: number, mode: Props["mode"]) {
 function motionScale(mode: Props["mode"]) {
   switch (mode) {
     case "current":
-      return 0.9;
+      return 0.72;
     case "wave":
-      return 0.62;
+      return 0.5;
     case "wind":
-      return 0.52;
+      return 0.42;
     default: {
       const exhaustive: never = mode;
       return exhaustive;
@@ -77,6 +79,22 @@ function fitCanvas(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
   canvas.width = Math.max(1, Math.floor(rect.width * dpr));
   canvas.height = Math.max(1, Math.floor(rect.height * dpr));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function spawnParticles(): Particle[] {
+  const cols = 14;
+  const rows = Math.ceil(PARTICLE_COUNT / cols);
+  return Array.from({ length: PARTICLE_COUNT }, (_, i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    return {
+      x: (col + 0.18 + Math.random() * 0.64) / cols,
+      y: (row + 0.18 + Math.random() * 0.64) / rows,
+      age: Math.random() * 40,
+      px: 0,
+      py: 0,
+    };
+  });
 }
 
 export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Props) {
@@ -96,13 +114,7 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
     let raf = 0;
     let lastMode = live.current.mode;
     let lastTime = live.current.timeIndex;
-    const particles: Particle[] = Array.from({ length: 280 }, () => ({
-      x: Math.random(),
-      y: Math.random(),
-      age: Math.random() * 50,
-      px: 0,
-      py: 0,
-    }));
+    const particles = spawnParticles();
 
     const resize = () => {
       fitCanvas(field, fieldCtx);
@@ -149,14 +161,16 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
       const reduced = prefersReducedMotion();
       if (reduced) trailCtx.clearRect(0, 0, w, h);
       else {
-        trailCtx.globalCompositeOperation = "destination-out";
-        trailCtx.fillStyle = "rgba(0, 0, 0, 0.11)";
+        trailCtx.globalCompositeOperation = "destination-in";
+        trailCtx.fillStyle = "rgba(0, 0, 0, 0.93)";
         trailCtx.fillRect(0, 0, w, h);
         trailCtx.globalCompositeOperation = "source-over";
       }
 
       trailCtx.lineCap = "round";
       trailCtx.lineJoin = "round";
+      trailCtx.strokeStyle = "rgba(240, 249, 255, 0.78)";
+      trailCtx.lineWidth = state.mode === "current" ? 1.25 : 1.4;
       const scale = motionScale(state.mode);
 
       for (const p of particles) {
@@ -172,34 +186,24 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
           p.x += (sample.u * scale) / Math.max(w, 1);
           p.y -= (sample.v * scale) / Math.max(h, 1);
           p.age += 1;
-          if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1 || p.age > 72) {
-            p.x = Math.random();
-            p.y = Math.random();
+          if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1 || p.age > 96) {
+            const next = spawnParticles()[Math.floor(Math.random() * PARTICLE_COUNT)];
+            p.x = next.x;
+            p.y = next.y;
             p.age = 0;
             p.px = p.x * w;
             p.py = p.y * h;
             continue;
           }
         } else {
-          p.px = x - sample.u * 1.8;
-          p.py = y + sample.v * 1.8;
+          p.px = x - sample.u * 1.6;
+          p.py = y + sample.v * 1.6;
         }
 
-        const nx = p.x * w;
-        const ny = p.y * h;
-        const mx = (p.px + nx) / 2 + sample.v * 0.35;
-        const my = (p.py + ny) / 2 - sample.u * 0.35;
-        const alpha = Math.min(0.96, 0.5 + sample.speed / 26);
-        trailCtx.strokeStyle = `rgba(236, 250, 255, ${alpha})`;
-        trailCtx.lineWidth = state.mode === "current" ? 1.5 : 1.85;
         trailCtx.beginPath();
         trailCtx.moveTo(p.px, p.py);
-        trailCtx.quadraticCurveTo(mx, my, nx, ny);
+        trailCtx.lineTo(p.x * w, p.y * h);
         trailCtx.stroke();
-        trailCtx.fillStyle = `rgba(255, 255, 255, ${Math.min(1, alpha + 0.08)})`;
-        trailCtx.beginPath();
-        trailCtx.arc(nx, ny, state.mode === "current" ? 1.05 : 1.2, 0, Math.PI * 2);
-        trailCtx.fill();
       }
 
       raf = requestAnimationFrame(paint);

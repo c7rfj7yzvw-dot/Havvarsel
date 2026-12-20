@@ -288,6 +288,7 @@ export function OceanHero(props: Props) {
   return (
     <section className={`ocean-hero verdict-${props.verdict.level}`} data-testid="ocean-hero">
       <canvas ref={canvasRef} className="ocean-hero-canvas" aria-hidden="true" />
+      <div className="ocean-hero-fade" aria-hidden="true" />
       <div className="ocean-hero-glass">
         <div className="ocean-hero-top">
           <div>
