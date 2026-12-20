@@ -11,6 +11,7 @@ import {
   formatDayShort,
   formatNbNumber,
   formatUpdated,
+  looksLikeCoordLabel,
   osloDateKey,
   roundCoord,
   symbolLabel,
@@ -42,9 +43,11 @@ import type {
 } from "@/lib/types";
 import { assessTrip } from "@/lib/verdict";
 import { findWeatherWindows, pressureTrend } from "@/lib/windows";
+import { AlertStrip } from "./AlertStrip";
 import { Barometer } from "./Barometer";
 import { CompassRose } from "./CompassRose";
 import { WaveChart, WindChart } from "./Charts";
+import { HourlyStrip } from "./HourlyStrip";
 import { OceanHero } from "./OceanHero";
 import { RegisterSW } from "./RegisterSW";
 import { TideInstrument } from "./TideInstrument";
@@ -130,6 +133,27 @@ export function AppShell() {
     setPlace(last);
     const cached = loadCache();
     if (cached?.bundle) setBundle(cached.bundle);
+    if (looksLikeCoordLabel(last.name) || last.source === "gps") {
+      reversePlace(last.lat, last.lon)
+        .then((hit) => {
+          if (!hit?.name) {
+            if (last.source === "gps") {
+              setPlace((current) =>
+                current.id === last.id ? { ...current, name: "Min posisjon", subtitle: current.subtitle || "GPS" } : current,
+              );
+            }
+            return;
+          }
+          const next = {
+            ...last,
+            name: hit.name,
+            subtitle: last.source === "gps" ? `Min posisjon · ${hit.subtitle}` : hit.subtitle,
+          };
+          setPlace((current) => (current.id === last.id ? next : current));
+          saveLastPlace(next);
+        })
+        .catch(() => undefined);
+    }
   }, []);
 
   useEffect(() => {
@@ -189,16 +213,16 @@ export function AppShell() {
   const beaufort = beaufortFromMs(now?.windSpeed ?? null);
 
   const pickCoords = async (lat: number, lon: number, source: Place["source"] = "map") => {
-    let name = coordLabel(lat, lon);
-    let subtitle = "Valgt punkt i sjøkartet";
+    let name = source === "gps" ? "Min posisjon" : "Valgt punkt";
+    let subtitle = source === "gps" ? "GPS" : "Valgt punkt i sjøkartet";
     try {
       const hit = await reversePlace(lat, lon);
       if (hit?.name) {
         name = hit.name;
-        subtitle = hit.subtitle;
+        subtitle = source === "gps" ? `Min posisjon · ${hit.subtitle}` : hit.subtitle;
       }
     } catch {
-      // Keep coordinate label.
+      // Keep the fallback title; coordinates stay in the metadata line.
     }
     applyPlace({
       id: `${source}-${lat.toFixed(4)}-${lon.toFixed(4)}`,
@@ -349,17 +373,7 @@ export function AppShell() {
         {error && !offline && <div className="error-banner">{error}</div>}
         {loading && <div className="info-banner">Henter live sjøvær fra MET Norway og Kartverket…</div>}
 
-        {bundle?.alerts.map((alert) => (
-          <article key={alert.id} className={`alert-banner ${alert.severity}`}>
-            <strong>
-              {alert.eventName} · {alert.severity === "red" ? "Rødt nivå" : alert.severity === "orange" ? "Oransje nivå" : alert.severity === "yellow" ? "Gult nivå" : "Farevarsel"}
-            </strong>
-            <div>{alert.area}{alert.onset ? ` · fra ${formatUpdated(alert.onset)}` : ""}</div>
-            <div>{alert.description}</div>
-            {alert.instruction && <div>{alert.instruction}</div>}
-            {alert.consequences && <div className="tiny">{alert.consequences}</div>}
-          </article>
-        ))}
+        {bundle?.alerts.length ? <AlertStrip alerts={bundle.alerts} /> : null}
 
         {favorites.length > 0 && (
           <section className="panel">
@@ -400,11 +414,17 @@ export function AppShell() {
               lat={place.lat}
               lon={place.lon}
               placeName={place.name}
+              placeSource={place.source}
               theme={theme}
               windSpeed={now?.windSpeed ?? null}
+              windGust={now?.windGust ?? null}
               windDir={now?.windDir ?? null}
               waveHeight={now?.waveHeight ?? null}
               waveDir={now?.waveDir ?? null}
+              currentSpeed={now?.currentSpeed ?? null}
+              currentDir={now?.currentDir ?? null}
+              airTemp={now?.airTemp ?? null}
+              seaTemp={now?.seaTemp ?? null}
               precip={now?.precip ?? null}
               cloud={now?.cloud ?? null}
               fog={now?.fog ?? null}
@@ -412,20 +432,8 @@ export function AppShell() {
               oceanAvailable={bundle.ocean.available}
               verdict={verdict}
             />
+            <HourlyStrip hourly={bundle.hourly} oceanAvailable={bundle.ocean.available} />
             <div className="hero-grid">
-              <section className={`panel verdict ${verdict.level}`}>
-                <h2>Turvurdering</h2>
-                <div className="verdict-flag">{verdict.title}</div>
-                <p>{verdict.summary}</p>
-                <p className="meta">{verdict.worstParam}</p>
-                <p className="meta">{verdict.peakLabel}</p>
-                <ul>
-                  {verdict.reasons.slice(0, 4).map((reason) => (
-                    <li key={reason}>{reason}</li>
-                  ))}
-                </ul>
-                <p className="tiny">Vurderingen bruker dine personlige planleggingsgrenser, ikke offisielle sikkerhetskrav.</p>
-              </section>
               <section className="panel">
                 <h2>Vind, bølge og strøm</h2>
                 <CompassRose

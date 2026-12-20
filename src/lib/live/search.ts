@@ -105,18 +105,73 @@ export async function searchPlaces(query: string): Promise<SearchHit[]> {
   return (cleaned.length >= 3 ? cleaned : unique).slice(0, 12);
 }
 
+type NominatimReverse = {
+  name?: string;
+  display_name?: string;
+  address?: {
+    village?: string;
+    town?: string;
+    city?: string;
+    municipality?: string;
+    county?: string;
+    island?: string;
+    hamlet?: string;
+  };
+};
+
+function nominatimName(data: NominatimReverse): string | null {
+  const address = data.address ?? {};
+  return (
+    data.name ||
+    address.hamlet ||
+    address.village ||
+    address.town ||
+    address.city ||
+    address.island ||
+    address.municipality ||
+    data.display_name?.split(",")[0] ||
+    null
+  );
+}
+
 export async function reversePlace(lat: number, lon: number): Promise<SearchHit | null> {
   try {
-    const url = `https://ws.geonorge.no/stedsnavn/v1/punkt?nord=${lat}&ost=${lon}&radius=8000&utkoordsys=4258&treffPerSide=5`;
+    const url = `https://ws.geonorge.no/stedsnavn/v1/punkt?nord=${lat}&ost=${lon}&radius=12000&utkoordsys=4258&treffPerSide=8`;
     const data = await getJson<StedsnavnResponse>(url);
-    const first = data.navn?.[0];
+    const ranked = [...(data.navn ?? [])].sort(
+      (a, b) =>
+        rankHit(a.skrivemåte ?? "", a.navneobjekttype ?? "", a.skrivemåte ?? "") -
+        rankHit(b.skrivemåte ?? "", b.navneobjekttype ?? "", b.skrivemåte ?? ""),
+    );
+    const first = ranked.find((item) => item.skrivemåte);
     if (first?.skrivemåte) {
+      const kommune = first.kommuner?.[0]?.kommunenavn;
+      const fylke = first.fylker?.[0]?.fylkesnavn;
       return {
         name: first.skrivemåte,
-        subtitle: first.navneobjekttype ?? "Kartverket",
+        subtitle: [first.navneobjekttype, kommune, fylke].filter(Boolean).join(" · ") || "Kartverket",
         lat,
         lon,
         source: "kartverket",
+      };
+    }
+  } catch {
+    // Fall through to Nominatim.
+  }
+
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=12&accept-language=nb`;
+    const data = await getJson<NominatimReverse>(url);
+    const name = nominatimName(data);
+    if (name) {
+      const municipality = data.address?.municipality;
+      const county = data.address?.county;
+      return {
+        name,
+        subtitle: [municipality, county].filter(Boolean).join(" · ") || "OpenStreetMap",
+        lat,
+        lon,
+        source: "nominatim",
       };
     }
   } catch {

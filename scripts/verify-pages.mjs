@@ -53,7 +53,8 @@ async function main() {
 
   await page.goto(BASE, { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.getByRole("heading", { name: "Havvarsel" }).waitFor({ timeout: 20000 });
-  await page.getByText("Turvurdering").waitFor({ timeout: 45000 });
+  await page.getByTestId("ocean-hero").waitFor({ timeout: 45000 });
+  await page.getByTestId("hourly-strip").waitFor({ timeout: 15000 });
   await page.locator(".stat").first().waitFor({ timeout: 15000 });
 
   const bridge = await page.evaluate(() => {
@@ -65,7 +66,7 @@ async function main() {
     return {
       place: document.querySelector(".place-name")?.textContent ?? "",
       updated: document.querySelector(".tiny")?.textContent ?? "",
-      verdict: document.querySelector(".verdict-flag")?.textContent ?? "",
+      verdict: document.querySelector(".hero-badge")?.textContent ?? "",
       stats,
       alerts: [...document.querySelectorAll(".alert, .alert-banner, .warn-banner")].map((el) => el.textContent),
       bodyText: document.body.innerText.slice(0, 2500),

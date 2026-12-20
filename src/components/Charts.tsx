@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { beaufortFromMs, compassLabel } from "@/lib/beaufort";
 import { formatClock, formatNbNumber } from "@/lib/format";
 import type { BoatLimits, HourlyPoint } from "@/lib/types";
+import { splineArea, splineSegments } from "@/lib/spline";
 import { assessTrip } from "@/lib/verdict";
 
 type Series = { key: string; color: string; values: Array<number | null>; fill?: boolean };
@@ -71,14 +72,7 @@ function ChartFrame({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [active, setActive] = useState(0);
 
-  const pathFor = (values: Array<number | null>) => {
-    let d = "";
-    values.forEach((v, i) => {
-      if (v == null) return;
-      d += `${d ? " L" : "M"} ${x(i)} ${y(v)}`;
-    });
-    return d;
-  };
+  const pathFor = (values: Array<number | null>) => splineSegments(values, x, y).join(" ");
 
   const point = hourly[active] ?? hourly[0];
   const verdict = useMemo(
@@ -145,13 +139,12 @@ function ChartFrame({
           })}
           {series.map((s) => {
             if (!s.fill) return null;
-            const nums = s.values.map((v, i) => (v == null ? null : { v, i })).filter(Boolean) as Array<{ v: number; i: number }>;
-            if (nums.length < 2) return null;
-            const d = `${pathFor(s.values)} L ${x(nums[nums.length - 1].i)} ${y(yMin)} L ${x(nums[0].i)} ${y(yMin)} Z`;
+            const d = splineArea(s.values, x, y, y(yMin));
+            if (!d) return null;
             return <path key={`${s.key}-fill`} d={d} fill={`url(#fill-${title.replace(/\s+/g, "-")}-${s.key.replace(/\s+/g, "-")})`} />;
           })}
           {series.map((s) => (
-            <path key={s.key} d={pathFor(s.values)} fill="none" stroke={s.color} strokeWidth="2.4" />
+            <path key={s.key} d={pathFor(s.values)} fill="none" stroke={s.color} strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
           ))}
           {threshold != null && threshold >= yMin && threshold <= yMax && (
             <g>

@@ -90,5 +90,16 @@ export function roundCoord(value: number): number {
 export function coordLabel(lat: number, lon: number): string {
   const ns = lat >= 0 ? "N" : "S";
   const ew = lon >= 0 ? "Ø" : "V";
-  return `${Math.abs(lat).toFixed(3)}°${ns}  ${Math.abs(lon).toFixed(3)}°${ew}`;
+  return `${Math.abs(lat).toFixed(3)}°${ns} · ${Math.abs(lon).toFixed(3)}°${ew}`;
+}
+
+export function looksLikeCoordLabel(name: string): boolean {
+  return /^-?\d+(?:\.\d+)?°[NS]\s+·?\s*-?\d+(?:\.\d+)?°[ØVWE]$/i.test(name.trim());
+}
+
+export function windTone(speed: number | null | undefined): "calm" | "fresh" | "strong" | "gale" {
+  if (speed == null || Number.isNaN(speed) || speed < 5.5) return "calm";
+  if (speed < 10.8) return "fresh";
+  if (speed < 17.2) return "strong";
+  return "gale";
 }

@@ -15,7 +15,7 @@ async function inspect(browser, name, viewport) {
   page.on("pageerror", (err) => errors.push(err.message));
   await page.goto(BASE, { waitUntil: "networkidle", timeout: 45000 });
   await page.getByTestId("ocean-hero").waitFor({ timeout: 30000 });
-  await page.getByText("Turvurdering").waitFor({ timeout: 15000 });
+  await page.getByTestId("hourly-strip").waitFor({ timeout: 15000 });
   await page.waitForTimeout(1200);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   const canvasOk = await page.evaluate(() => {

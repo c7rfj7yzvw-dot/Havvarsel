@@ -1,6 +1,7 @@
 "use client";
 
 import { formatClock, formatNbNumber } from "@/lib/format";
+import { catmullRomPath } from "@/lib/spline";
 import type { TideBundle } from "@/lib/types";
 
 export function TideInstrument({ tide }: { tide: TideBundle }) {
@@ -33,7 +34,7 @@ export function TideInstrument({ tide }: { tide: TideBundle }) {
     }
   });
 
-  const line = tide.samples.map((sample, i) => `${i ? "L" : "M"} ${x(i)} ${y(sample.valueCm)}`).join(" ");
+  const line = catmullRomPath(tide.samples.map((sample, i) => ({ x: x(i), y: y(sample.valueCm) })));
   const area = `${line} L ${x(tide.samples.length - 1)} ${h - pad.b} L ${x(0)} ${h - pad.b} Z`;
   const current = tide.samples[nowIndex]?.valueCm ?? tide.currentCm ?? min;
   const fillRatio = (current - min) / span;
@@ -84,7 +85,7 @@ export function TideInstrument({ tide }: { tide: TideBundle }) {
             );
           })}
           <path d={area} fill="url(#tideFill)" />
-          <path d={line} fill="none" stroke="var(--cyan)" strokeWidth="2.6" />
+          <path d={line} fill="none" stroke="var(--cyan)" strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
           <line x1={x(nowIndex)} x2={x(nowIndex)} y1={pad.t} y2={h - pad.b} stroke="var(--brass)" strokeDasharray="3 3" />
           <circle cx={x(nowIndex)} cy={y(current)} r="6" fill="var(--brass)">
             <animate attributeName="r" values="5;8;5" dur="1.8s" repeatCount="indefinite" />

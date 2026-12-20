@@ -1,6 +1,7 @@
 "use client";
 
 import { formatClock, formatNbNumber } from "@/lib/format";
+import { catmullRomPath } from "@/lib/spline";
 import type { HourlyPoint } from "@/lib/types";
 
 type Props = {
@@ -30,13 +31,12 @@ export function Barometer({ hourly, trend, delta }: Props) {
   const values = slice.map((p) => p.pressure as number);
   const min = values.length ? Math.min(...values) - 1 : 990;
   const max = values.length ? Math.max(...values) + 1 : 1020;
-  const spark = values
-    .map((v, i) => {
-      const x = 18 + (i / Math.max(1, values.length - 1)) * 264;
-      const y = 248 - ((v - min) / (max - min || 1)) * 36;
-      return `${i ? "L" : "M"} ${x} ${y}`;
-    })
-    .join(" ");
+  const spark = catmullRomPath(
+    values.map((v, i) => ({
+      x: 18 + (i / Math.max(1, values.length - 1)) * 264,
+      y: 248 - ((v - min) / (max - min || 1)) * 36,
+    })),
+  );
 
   const trendLabel = trend === "rising" ? "Stigende" : trend === "falling" ? "Fallende" : trend === "steady" ? "Stabilt" : "Ukjent";
 
@@ -50,7 +50,8 @@ export function Barometer({ hourly, trend, delta }: Props) {
             <stop offset="100%" stopColor="var(--inset)" />
           </radialGradient>
         </defs>
-        <circle cx={cx} cy={cy} r="112" fill="url(#baroFace)" stroke="var(--brass)" strokeWidth="3" />
+        <circle cx={cx} cy={cy} r="112" fill="url(#baroFace)" stroke="var(--hairline)" strokeWidth="1.2" />
+        <circle cx={cx} cy={cy} r="108" fill="none" stroke="var(--line)" strokeWidth="0.7" />
         {ticks.map((hpa) => {
           const a = pressureAngle(hpa);
           const outer = polar(cx, cy, 104, a);
