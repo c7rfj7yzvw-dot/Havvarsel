@@ -26,13 +26,16 @@ export function FishingWindows({ hourly, limits, oceanAvailable }: Props) {
   }
 
   const summary = best
-    ? `Beste vindu: ${formatDayShort(hours[best.start].time)} ${formatClock(hours[best.start].time)}–${formatDayShort(hours[best.end - 1].time)} ${formatClock(hours[best.end - 1].time)} (${best.end - best.start}t)`
+    ? `${formatDayShort(hours[best.start].time)} ${formatClock(hours[best.start].time)} – ${formatDayShort(hours[best.end - 1].time)} ${formatClock(hours[best.end - 1].time)} · ${best.end - best.start} t`
     : "Ingen sammenhengende grønt vindu de neste tre døgnene.";
 
   return (
     <section className="panel windows-panel" data-testid="fishing-windows">
       <h2>Beste fiskervindu</h2>
-      <p className="window-summary">{summary}</p>
+      <p className="window-summary">
+        {best ? <span className="window-kicker">Beste vindu</span> : null}
+        <span>{summary}</span>
+      </p>
       <div className="window-bar" role="img" aria-label="Go, obs og nei time for time">
         {levels.map((level, i) => (
           <span key={hours[i].time} className={`window-cell ${level}`} title={`${formatClock(hours[i].time)} · ${level}`} />
