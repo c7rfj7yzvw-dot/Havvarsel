@@ -166,6 +166,10 @@ export function AppShell() {
   }, [theme]);
 
   useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [view]);
+
+  useEffect(() => {
     void loadMarine(place);
   }, [place, loadMarine]);
 
