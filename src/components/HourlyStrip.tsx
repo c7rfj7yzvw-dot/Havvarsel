@@ -40,7 +40,7 @@ export function HourlyStrip({ hourly, oceanAvailable }: Props) {
       </div>
       <div className="hourly-legend tiny">
         <span>Vind m/s</span>
-        <span>Pil = fra-retning</span>
+        <span>Pil = dit vinden går</span>
         <span>Kast</span>
         <span>Bølge</span>
       </div>
