@@ -87,10 +87,10 @@ export function roundCoord(value: number): number {
   return Math.round(value * 10000) / 10000;
 }
 
-export function coordLabel(lat: number, lon: number): string {
+export function coordLabel(lat: number, lon: number, digits = 3): string {
   const ns = lat >= 0 ? "N" : "S";
   const ew = lon >= 0 ? "Ø" : "V";
-  return `${Math.abs(lat).toFixed(3)}°${ns} · ${Math.abs(lon).toFixed(3)}°${ew}`;
+  return `${Math.abs(lat).toFixed(digits)}°${ns} · ${Math.abs(lon).toFixed(digits)}°${ew}`;
 }
 
 export function looksLikeCoordLabel(name: string): boolean {

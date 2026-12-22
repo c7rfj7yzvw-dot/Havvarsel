@@ -5,10 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compassLabel, msToKnots } from "@/lib/beaufort";
 import { daylightBar, formatCountdown, moonInfo } from "@/lib/astro";
 import { BOAT_PRESETS, COASTAL_PRESETS, DEFAULT_PLACE } from "@/lib/constants";
+import { haversineKm } from "@/lib/geo";
 import {
   coordLabel,
   formatClock,
-  formatDayLong,
+  formatDayShort,
   formatNbNumber,
   formatUpdated,
   looksLikeCoordLabel,
@@ -18,7 +19,7 @@ import {
 import { loadMarineBundle, loadSnapshot } from "@/lib/live/marine";
 import { reversePlace, searchPlaces } from "@/lib/live/search";
 import { loadWindGrid, type GridSample } from "@/lib/live/wind-grid";
-import { icingRisk, seaState, windAgainstCurrent } from "@/lib/metrics";
+import { hourVerdict, icingRisk, seaState, windAgainstCurrent } from "@/lib/metrics";
 import { buildRoute, type RouteWaypoint } from "@/lib/route";
 import {
   loadCache,
@@ -47,12 +48,15 @@ import { pressureTrend } from "@/lib/windows";
 import { AlertStrip } from "./AlertStrip";
 import { Barometer } from "./Barometer";
 import { CompassRose } from "./CompassRose";
+import { DirArrow } from "./DirArrow";
 import { FishingWindows } from "./FishingWindows";
 import { HourlyStrip } from "./HourlyStrip";
 import { Meteogram } from "./Meteogram";
+import { MoonDisc } from "./MoonDisc";
 import { OceanHero } from "./OceanHero";
 import { RegisterSW } from "./RegisterSW";
 import { TideInstrument } from "./TideInstrument";
+import { WeatherSymbol } from "./WeatherSymbol";
 
 const SeaMap = dynamic(() => import("./SeaMap").then((mod) => mod.SeaMap), { ssr: false });
 
@@ -112,6 +116,65 @@ function groupDays(hourly: HourlyPoint[]) {
 function maxNum(values: Array<number | null>): number | null {
   const nums = values.filter((v): v is number => typeof v === "number");
   return nums.length ? Math.max(...nums) : null;
+}
+
+function sumNum(values: Array<number | null>): number | null {
+  const nums = values.filter((v): v is number => typeof v === "number");
+  return nums.length ? nums.reduce((acc, value) => acc + value, 0) : null;
+}
+
+function nearestPresets(place: Place, count = 3): Place[] {
+  return [...COASTAL_PRESETS]
+    .filter((preset) => haversineKm(place.lat, place.lon, preset.lat, preset.lon) > 8)
+    .sort((a, b) => haversineKm(place.lat, place.lon, a.lat, a.lon) - haversineKm(place.lat, place.lon, b.lat, b.lon))
+    .slice(0, count);
+}
+
+function tideRateCmH(samples: MarineBundle["tide"]["samples"], now = Date.now()): number | null {
+  if (samples.length < 2) return null;
+  let idx = 0;
+  let best = Infinity;
+  samples.forEach((sample, i) => {
+    const dt = Math.abs(new Date(sample.time).getTime() - now);
+    if (dt < best) {
+      best = dt;
+      idx = i;
+    }
+  });
+  const a = samples[Math.max(0, idx - 1)];
+  const b = samples[Math.min(samples.length - 1, idx + 1)];
+  const hours = (new Date(b.time).getTime() - new Date(a.time).getTime()) / 3600000;
+  if (!hours) return null;
+  return (b.valueCm - a.valueCm) / hours;
+}
+
+function osloNowFraction(date = new Date()): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Oslo",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? "0");
+  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? "0");
+  return (hour + minute / 60) / 24;
+}
+
+function legendStops(overlay: Overlay): string {
+  switch (overlay) {
+    case "wind":
+      return "0 · 5 · 10 · 15 · 20+ m/s";
+    case "wave":
+      return "0 · 1 · 2 · 3+ m";
+    case "current":
+      return "0 · 0,3 · 0,7+ m/s";
+    case "off":
+      return "";
+    default: {
+      const exhaustive: never = overlay;
+      return exhaustive;
+    }
+  }
 }
 
 export function AppShell() {
@@ -227,13 +290,19 @@ export function AppShell() {
   }, [query]);
 
   useEffect(() => {
-    if (!favorites.length) {
+    const spots = favorites.length
+      ? favorites
+      : [
+          { id: place.id, name: place.name, lat: place.lat, lon: place.lon },
+          ...nearestPresets(place).map((preset) => ({ id: preset.id, name: preset.name, lat: preset.lat, lon: preset.lon })),
+        ];
+    if (!spots.length) {
       setSnapshots({});
       return;
     }
     let cancelled = false;
     Promise.all(
-      favorites.map(async (spot) => {
+      spots.map(async (spot) => {
         const data = await loadSnapshot(spot.lat, spot.lon);
         return [spot.id, data] as const;
       }),
@@ -245,7 +314,7 @@ export function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, [favorites]);
+  }, [favorites, place]);
 
   useEffect(() => {
     if (!playing) return;
@@ -268,6 +337,15 @@ export function AppShell() {
   const moon = moonInfo();
   const daylight = daylightBar(place.lat, place.lon);
   const routePlan = buildRoute(route, limits.cruiseSpeedKn, liveNow);
+  const compareSpots = favorites.length
+    ? favorites
+    : [
+        { id: place.id, name: place.name, lat: place.lat, lon: place.lon },
+        ...nearestPresets(place).map((preset) => ({ id: preset.id, name: preset.name, lat: preset.lat, lon: preset.lon })),
+      ];
+  const hudVerdict =
+    hud?.bundle?.hourly[0] != null ? hourVerdict(hud.bundle.hourly[0], limits, hud.bundle.ocean.available) : null;
+  const hudVerdictLabel = hudVerdict === "go" ? "Gå ut" : hudVerdict === "obs" ? "Vær obs" : hudVerdict === "stay" ? "Bli i havn" : null;
 
   const pickCoords = async (lat: number, lon: number, source: Place["source"] = "map") => {
     let name = source === "gps" ? "Min posisjon" : "Valgt punkt";
@@ -373,7 +451,7 @@ export function AppShell() {
         <header className="topbar slim-topbar">
           <button className="place-pill" onClick={() => setPlaceOpen(true)} aria-haspopup="dialog">
             <strong>{place.name}</strong>
-            <span>{place.subtitle} · {coordLabel(place.lat, place.lon)}</span>
+            <span className="place-chevron" aria-hidden="true">⌄</span>
           </button>
           <div className="toolbar">
             <button className="icon-btn" onClick={locateGps} aria-label="Min posisjon">⌖</button>
@@ -492,14 +570,38 @@ export function AppShell() {
               <HourlyStrip hourly={bundle.hourly} oceanAvailable={bundle.ocean.available} />
               <Meteogram hourly={bundle.hourly} oceanAvailable={bundle.ocean.available} />
               <section className="panel">
-                <h2>Dekksmål</h2>
-                <div className="stat-grid">
-                  <div className="stat"><div className="label">Bølgeperiode / krapp sjø</div><div className="value">{sea.chopLabel}</div><div className="sub">{sea.periodLabel} · {sea.character}</div></div>
-                  <div className="stat"><div className="label">Vind mot strøm</div><div className="value">{against.label}</div><div className="sub">{against.detail}</div></div>
-                  <div className="stat"><div className="label">Sprøyteising</div><div className="value">{icing.label}</div><div className="sub">{icing.guidance}</div></div>
-                  <div className="stat"><div className="label">Havstrøm</div><div className="value">{bundle.ocean.available ? `${formatNbNumber(msToKnots(liveNow?.currentSpeed), 1)} kn` : "–"}</div><div className="sub">{formatNbNumber(liveNow?.currentSpeed, 2)} m/s mot {compassLabel(liveNow?.currentDir)}</div></div>
-                  <div className="stat"><div className="label">Sjøtemp</div><div className="value">{bundle.ocean.available ? `${formatNbNumber(liveNow?.seaTemp)} °C` : "–"}</div><div className="sub">Luft {formatNbNumber(liveNow?.airTemp)} °C</div></div>
-                  <div className="stat"><div className="label">Lufttrykk</div><div className="value">{formatNbNumber(liveNow?.pressure, 0)} hPa</div><div className="sub">{pressure?.trend === "rising" ? "Stigende" : pressure?.trend === "falling" ? "Fallende" : "Stabilt"}</div></div>
+                <h2>Dekksmetrikker</h2>
+                <div className="stat-grid deck-grid">
+                  <div className="stat">
+                    <div className="label">Sprøyteising</div>
+                    <div className={`metric-badge icing-${icing.level}`}>{icing.label}</div>
+                    <div className="sub">{icing.guidance}</div>
+                  </div>
+                  <div className="stat">
+                    <div className="label">Vind mot strøm</div>
+                    <div className={`metric-badge ${against.active ? "warn" : "ok"}`}>{against.label}</div>
+                    <div className="sub">{against.detail}</div>
+                  </div>
+                  <div className="stat">
+                    <div className="label">Krapp sjø</div>
+                    <div className="value">{sea.chopLabel}</div>
+                    <div className="sub">{sea.periodLabel} · {sea.character}</div>
+                  </div>
+                  <div className="stat">
+                    <div className="label">Havstrøm</div>
+                    <div className="value">{bundle.ocean.available ? `${formatNbNumber(msToKnots(liveNow?.currentSpeed), 1)} kn` : "–"}</div>
+                    <div className="sub">{formatNbNumber(liveNow?.currentSpeed, 2)} m/s mot {compassLabel(liveNow?.currentDir)}</div>
+                  </div>
+                  <div className="stat">
+                    <div className="label">Sjøtemp</div>
+                    <div className="value">{bundle.ocean.available ? `${formatNbNumber(liveNow?.seaTemp)} °C` : "–"}</div>
+                    <div className="sub">Luft {formatNbNumber(liveNow?.airTemp)} °C</div>
+                  </div>
+                  <div className="stat">
+                    <div className="label">Lufttrykk og trend</div>
+                    <div className="value">{formatNbNumber(liveNow?.pressure, 0)} hPa</div>
+                    <div className="sub">{pressure?.trend === "rising" ? "Stigende" : pressure?.trend === "falling" ? "Fallende" : "Stabilt"}</div>
+                  </div>
                 </div>
                 <p className="chart-note">{sea.note}</p>
               </section>
@@ -519,29 +621,54 @@ export function AppShell() {
               </div>
               <section className="panel">
                 <h2>7-dagers maritim tabell</h2>
+                <div className="day-legend tiny">
+                  <span>Dag</span>
+                  <span>Vind</span>
+                  <span>Kast</span>
+                  <span>Bølge</span>
+                  <span>Regn</span>
+                </div>
                 {days.map(([key, points]) => {
                   const open = openDay === key;
+                  const mid = points[Math.min(points.length - 1, Math.floor(points.length / 2))] ?? points[0];
+                  const dayLevel = points.reduce<"go" | "obs" | "stay">((worst, point) => {
+                    const level = hourVerdict(point, limits, bundle.ocean.available);
+                    if (worst === "stay" || level === "stay") return "stay";
+                    if (worst === "obs" || level === "obs") return "obs";
+                    return "go";
+                  }, "go");
+                  const rain = sumNum(points.map((point) => point.precip));
                   return (
                     <div className="day-card" key={key}>
                       <button className="day-head" onClick={() => setOpenDay(open ? null : key)}>
-                        <strong>{formatDayLong(points[0].time)}</strong>
-                        <span>Vind {formatNbNumber(maxNum(points.map((p) => p.windSpeed)))} m/s · kast {formatNbNumber(maxNum(points.map((p) => p.windGust)))}</span>
-                        <span>Bølger {bundle.ocean.available ? `${formatNbNumber(maxNum(points.map((p) => p.waveHeight)))} m` : "–"}</span>
+                        <span className={`day-dot ${dayLevel}`} aria-hidden="true" />
+                        <WeatherSymbol symbol={mid.symbol} size={22} />
+                        <strong>{formatDayShort(points[0].time)}</strong>
+                        <span className="day-wind">
+                          {formatNbNumber(maxNum(points.map((p) => p.windSpeed)))}
+                          <DirArrow deg={mid.windDir == null ? 0 : (mid.windDir + 180) % 360} size={13} />
+                        </span>
+                        <span>{formatNbNumber(maxNum(points.map((p) => p.windGust)))}</span>
+                        <span>{bundle.ocean.available ? `${formatNbNumber(maxNum(points.map((p) => p.waveHeight)))} m` : "–"}</span>
+                        <span>{rain == null ? "–" : `${formatNbNumber(rain)} mm`}</span>
                       </button>
                       {open && (
                         <div className="table-scroll">
                           <table className="hour-table">
                             <thead>
-                              <tr><th>Tid</th><th>Vind</th><th>Kast</th><th>Bølge</th><th>Strøm</th><th>Trykk</th></tr>
+                              <tr><th>Tid</th><th>Vind</th><th>Kast</th><th>Bølge</th><th>Regn</th><th>Trykk</th></tr>
                             </thead>
                             <tbody>
                               {points.filter((_, i) => i % 3 === 0).map((point) => (
                                 <tr key={point.time}>
                                   <td>{formatClock(point.time)}</td>
-                                  <td>{formatNbNumber(point.windSpeed)}</td>
+                                  <td>
+                                    {formatNbNumber(point.windSpeed)}
+                                    <DirArrow deg={point.windDir == null ? 0 : (point.windDir + 180) % 360} size={12} />
+                                  </td>
                                   <td>{formatNbNumber(point.windGust)}</td>
                                   <td>{point.waveHeight == null ? "–" : formatNbNumber(point.waveHeight)}</td>
-                                  <td>{point.currentSpeed == null ? "–" : formatNbNumber(point.currentSpeed, 2)}</td>
+                                  <td>{point.precip == null ? "–" : formatNbNumber(point.precip)}</td>
                                   <td>{formatNbNumber(point.pressure, 0)}</td>
                                 </tr>
                               ))}
@@ -590,28 +717,37 @@ export function AppShell() {
                 onPick={onMapPick}
                 onViewport={onViewport}
               />
+              {overlay !== "off" && (
+                <div className={`map-legend ${overlay}`} data-testid="map-legend">
+                  <i className="map-legend-bar" />
+                  <span>{legendStops(overlay)}</span>
+                </div>
+              )}
               {hud && (
                 <div className="map-hud" data-testid="map-hud">
-                  <span>
-                    {coordLabel(hud.lat, hud.lon)}
+                  <div className="map-hud-top">
+                    <span>{coordLabel(hud.lat, hud.lon, 2)}</span>
+                    {hudVerdict && hudVerdictLabel ? <span className={`hud-badge ${hudVerdict}`}>{hudVerdictLabel}</span> : null}
+                    {hud.bundle && (
+                      <button
+                        className="btn btn-primary"
+                        onClick={() => {
+                          void pickCoords(hud.lat, hud.lon, "map");
+                          setHud(null);
+                          setView("varsel");
+                        }}
+                      >
+                        Velg
+                      </button>
+                    )}
+                  </div>
+                  <div className="map-hud-sub">
                     {hud.loading
-                      ? " · henter…"
+                      ? "Henter punktvarsel…"
                       : hud.bundle
-                        ? ` · ${formatNbNumber(hud.bundle.hourly[0]?.windSpeed)} m/s (kast ${formatNbNumber(hud.bundle.hourly[0]?.windGust)}) · ${hud.bundle.ocean.available ? `${formatNbNumber(hud.bundle.hourly[0]?.waveHeight)} m` : "–"} · ${formatNbNumber(hud.bundle.hourly[0]?.seaTemp)}°C`
-                        : ""}
-                  </span>
-                  {hud.bundle && (
-                    <button
-                      className="btn btn-primary"
-                      onClick={() => {
-                        void pickCoords(hud.lat, hud.lon, "map");
-                        setHud(null);
-                        setView("varsel");
-                      }}
-                    >
-                      Velg
-                    </button>
-                  )}
+                        ? `Vind ${formatNbNumber(hud.bundle.hourly[0]?.windSpeed)} m/s (kast ${formatNbNumber(hud.bundle.hourly[0]?.windGust)}) · Bølge ${hud.bundle.ocean.available ? `${formatNbNumber(hud.bundle.hourly[0]?.waveHeight)} m` : "–"} · Sjø ${formatNbNumber(hud.bundle.hourly[0]?.seaTemp)}°C`
+                        : "Kunne ikke hente punktvarsel"}
+                  </div>
                 </div>
               )}
               {route.length >= 2 && (
@@ -650,37 +786,55 @@ export function AppShell() {
               <TideInstrument tide={bundle.tide} />
               <section className="panel">
                 <h2>Neste flo og fjære</h2>
-                <div className="stat-grid">
+                <div className="stat-grid tide-stat-grid">
                   <div className="stat"><div className="label">Neste flo</div><div className="value">{bundle.tide.nextHigh ? formatClock(bundle.tide.nextHigh.time) : "–"}</div><div className="sub">{formatCountdown(bundle.tide.nextHigh?.time)}</div></div>
                   <div className="stat"><div className="label">Neste fjære</div><div className="value">{bundle.tide.nextLow ? formatClock(bundle.tide.nextLow.time) : "–"}</div><div className="sub">{formatCountdown(bundle.tide.nextLow?.time)}</div></div>
                   <div className="stat"><div className="label">Tidevannsforskjell</div><div className="value">{bundle.tide.available ? `${formatNbNumber((bundle.tide.nextHigh?.valueCm ?? 0) - (bundle.tide.nextLow?.valueCm ?? 0), 0)} cm` : "–"}</div><div className="sub">{bundle.tide.stationName ?? "Kartverket"}</div></div>
+                  <div className="stat">
+                    <div className="label">Nåværende nivå</div>
+                    <div className="value">{bundle.tide.available ? `${formatNbNumber(bundle.tide.currentCm, 0)} cm` : "–"}</div>
+                    <div className="sub">
+                      {bundle.tide.trend === "rising" ? "Stigende" : bundle.tide.trend === "falling" ? "Fallende" : "Stabilt"}
+                      {tideRateCmH(bundle.tide.samples) != null ? ` · ${formatNbNumber(tideRateCmH(bundle.tide.samples), 0)} cm/t` : ""}
+                    </div>
+                  </div>
                 </div>
               </section>
               <section className="panel" data-testid="moon-panel">
                 <h2>Månefase og dagslys</h2>
-                <p>{moon.name} · {formatNbNumber(moon.illumination * 100, 0)} % belyst</p>
-                <p className="meta">{moon.tideKind === "spring" ? "Springflo" : moon.tideKind === "neap" ? "Nippflo" : "Mellom spring og nipp"}</p>
-                <div className="daylight-bar" aria-label="Dagslys, skumring og mørketid">
-                  {daylight.map((slot) => (
-                    <span key={slot.hour} className={`daylight-cell ${slot.phase}`} title={`${slot.hour}:00 ${slot.label}`} />
-                  ))}
+                <div className="moon-row">
+                  <MoonDisc phase={moon.phase} illumination={moon.illumination} />
+                  <div>
+                    <p>{moon.name} · {formatNbNumber(moon.illumination * 100, 0)} % belyst</p>
+                    <p className="meta">{moon.tideKind === "spring" ? "Springflo" : moon.tideKind === "neap" ? "Nippflo" : "Mellom spring og nipp"}</p>
+                  </div>
                 </div>
+                <div className="daylight-wrap">
+                  <div className="daylight-bar" aria-label="Dagslys, skumring og mørketid">
+                    {daylight.map((slot) => (
+                      <span key={slot.hour} className={`daylight-cell ${slot.phase}`} title={`${slot.hour}:00 ${slot.label}`} />
+                    ))}
+                  </div>
+                  <span className="daylight-now" style={{ left: `${osloNowFraction() * 100}%` }}>Nå</span>
+                </div>
+                <div className="daylight-scale tiny"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+                <p className="tiny">{daylight.every((slot) => slot.phase === "polar-night" || slot.phase === "night") ? "Mørketid eller natt hele døgnet." : "Gult = dag, gråblått = skumring, mørkt = natt."}</p>
               </section>
               <section className="panel" data-testid="grounds-table">
                 <h2>Sammenlign felt og havner</h2>
-                {favorites.length === 0 && <p className="meta">Lagre favoritter for å sammenligne felt side om side.</p>}
+                {favorites.length === 0 && <p className="meta">Viser dette stedet og tre nærmeste kyststeder. Lagrede favoritter vises her.</p>}
                 <div className="table-scroll">
                   <table className="hour-table">
                     <thead>
                       <tr><th>Sted</th><th>Vind</th><th>Kast</th><th>Bølge</th><th>Strøm</th><th>Varsel</th></tr>
                     </thead>
                     <tbody>
-                      {favorites.map((spot) => {
+                      {compareSpots.map((spot) => {
                         const snap = snapshots[spot.id];
                         return (
                           <tr key={spot.id}>
                             <td>
-                              <button className="linkish" onClick={() => applyPlace({ id: spot.id, name: spot.name, subtitle: "Favoritt", lat: spot.lat, lon: spot.lon, source: "favorite" })}>
+                              <button className="linkish" onClick={() => applyPlace({ id: spot.id, name: spot.name, subtitle: favorites.length ? "Favoritt" : "Sammenligning", lat: spot.lat, lon: spot.lon, source: favorites.length ? "favorite" : "preset" })}>
                                 {spot.name}
                               </button>
                             </td>
@@ -700,38 +854,57 @@ export function AppShell() {
           )}
 
           {view === "bat" && (
-            <section className="panel">
-              <h2>Båtprofil og broinnstillinger</h2>
-              <div className="preset-row" style={{ margin: "12px 0" }}>
-                <button className={`chip ${limits.preset === "sjark" ? "active" : ""}`} onClick={() => updateLimits({ ...BOAT_PRESETS.sjark })}>Sjark</button>
-                <button className={`chip ${limits.preset === "kystsjark" ? "active" : ""}`} onClick={() => updateLimits({ ...BOAT_PRESETS.kystsjark })}>Kystsjark</button>
-                <button className={`chip ${limits.preset === "fartoy" ? "active" : ""}`} onClick={() => updateLimits({ ...BOAT_PRESETS.fartoy })}>Fartøy</button>
-              </div>
-              <div className="limits-grid">
-                <label>Maks vind {formatNbNumber(limits.maxWind)} m/s
-                  <input type="range" min={4} max={25} step={0.5} value={limits.maxWind} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxWind: Number(e.target.value) })} />
-                </label>
-                <label>Maks kast {formatNbNumber(limits.maxGust)} m/s
-                  <input type="range" min={6} max={30} step={0.5} value={limits.maxGust} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxGust: Number(e.target.value) })} />
-                </label>
-                <label>Maks bølgehøyde {formatNbNumber(limits.maxWave)} m
-                  <input type="range" min={0.5} max={6} step={0.1} value={limits.maxWave} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxWave: Number(e.target.value) })} />
-                </label>
-                <label>Marsjfart {formatNbNumber(limits.cruiseSpeedKn, 1)} kn
-                  <input type="range" min={4} max={18} step={0.5} value={limits.cruiseSpeedKn} onChange={(e) => updateLimits({ ...limits, preset: "custom", cruiseSpeedKn: Number(e.target.value) })} />
-                </label>
-              </div>
-              <h2 style={{ marginTop: 18 }}>Tema</h2>
-              <div className="preset-row">
-                <button className={`chip ${theme === "nattbro" ? "active" : ""}`} onClick={() => setTheme("nattbro")}>Nattbro</button>
-                <button className={`chip ${theme === "rodnatt" ? "active" : ""}`} onClick={() => setTheme("rodnatt")}>Rødt nattlys</button>
-                <button className={`chip ${theme === "dagslys" ? "active" : ""}`} onClick={() => setTheme("dagslys")}>Dagslys</button>
-              </div>
-              <p className="tiny source-note">Kilder: MET Norway · Kartverket sjøkart og tidevann · Stedsnavn fra Kartverket / OpenStreetMap.</p>
-            </section>
+            <>
+              <section className="panel">
+                <h2>Båtprofil</h2>
+                <div className="preset-row boat-presets">
+                  <button className={`chip ${limits.preset === "sjark" ? "active" : ""}`} onClick={() => updateLimits({ ...BOAT_PRESETS.sjark })}>Sjark</button>
+                  <button className={`chip ${limits.preset === "kystsjark" ? "active" : ""}`} onClick={() => updateLimits({ ...BOAT_PRESETS.kystsjark })}>Kystsjark</button>
+                  <button className={`chip ${limits.preset === "fartoy" ? "active" : ""}`} onClick={() => updateLimits({ ...BOAT_PRESETS.fartoy })}>Fartøy</button>
+                </div>
+                <div className="limits-grid">
+                  <label>Maks vind {formatNbNumber(limits.maxWind)} m/s
+                    <input type="range" min={4} max={25} step={0.5} value={limits.maxWind} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxWind: Number(e.target.value) })} />
+                  </label>
+                  <label>Maks kast {formatNbNumber(limits.maxGust)} m/s
+                    <input type="range" min={6} max={30} step={0.5} value={limits.maxGust} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxGust: Number(e.target.value) })} />
+                  </label>
+                  <label>Maks bølgehøyde {formatNbNumber(limits.maxWave)} m
+                    <input type="range" min={0.5} max={6} step={0.1} value={limits.maxWave} onChange={(e) => updateLimits({ ...limits, preset: "custom", maxWave: Number(e.target.value) })} />
+                  </label>
+                  <label>Marsjfart {formatNbNumber(limits.cruiseSpeedKn, 1)} kn
+                    <input type="range" min={4} max={18} step={0.5} value={limits.cruiseSpeedKn} onChange={(e) => updateLimits({ ...limits, preset: "custom", cruiseSpeedKn: Number(e.target.value) })} />
+                  </label>
+                </div>
+              </section>
+              <section className="panel">
+                <h2>Tema</h2>
+                <div className="theme-cards">
+                  <button className={`theme-card nattbro ${theme === "nattbro" ? "active" : ""}`} onClick={() => setTheme("nattbro")}>
+                    <span className="theme-preview" />
+                    <strong>Nattbro</strong>
+                    <em>Mørk bro</em>
+                  </button>
+                  <button className={`theme-card rodnatt ${theme === "rodnatt" ? "active" : ""}`} onClick={() => setTheme("rodnatt")}>
+                    <span className="theme-preview" />
+                    <strong>Rødt nattlys</strong>
+                    <em>Natt på brua</em>
+                  </button>
+                  <button className={`theme-card dagslys ${theme === "dagslys" ? "active" : ""}`} onClick={() => setTheme("dagslys")}>
+                    <span className="theme-preview" />
+                    <strong>Dagslys</strong>
+                    <em>Høy kontrast</em>
+                  </button>
+                </div>
+              </section>
+              <section className="panel">
+                <h2>Kilder</h2>
+                <p className="tiny source-note">MET Norway Locationforecast 2.0, Oceanforecast 2.0 og MetAlerts 2.0 · Kartverket sjøkart og tidevann · Stedsnavn fra Kartverket / OpenStreetMap.</p>
+              </section>
+            </>
           )}
 
-          {view !== "kart" && (
+          {view !== "kart" && view !== "bat" && (
             <p className="tiny">Kilder: MET Norway Locationforecast 2.0, Oceanforecast 2.0 og MetAlerts 2.0 · Kartverket sjøkart og tidevann · Stedsnavn fra Kartverket / OpenStreetMap.</p>
           )}
         </main>

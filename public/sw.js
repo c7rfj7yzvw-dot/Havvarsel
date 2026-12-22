@@ -1,4 +1,4 @@
-const CACHE = "havvarsel-shell-v7";
+const CACHE = "havvarsel-shell-v8";
 
 function scopeBase() {
   return new URL(self.registration.scope).pathname.replace(/\/$/, "");

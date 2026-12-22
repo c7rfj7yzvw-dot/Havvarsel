@@ -3,6 +3,7 @@
 import { compassLabel } from "@/lib/beaufort";
 import { formatNbNumber, osloHour, windTone } from "@/lib/format";
 import type { HourlyPoint } from "@/lib/types";
+import { DirArrow } from "./DirArrow";
 import { WeatherSymbol } from "./WeatherSymbol";
 
 type Props = {
@@ -28,15 +29,10 @@ export function HourlyStrip({ hourly, oceanAvailable }: Props) {
               <div className="hour-time">{index === 0 ? "Nå" : String(hour).padStart(2, "0")}</div>
               <WeatherSymbol symbol={point.symbol} size={26} />
               <div className={`hour-wind tone-${tone}`}>{formatNbNumber(point.windSpeed)}</div>
-              <div
-                className="hour-arrow"
-                style={{ transform: `rotate(${point.windDir ?? 0}deg)` }}
-                title={`Vind fra ${compassLabel(point.windDir)}`}
-                aria-label={`Vind fra ${compassLabel(point.windDir)}`}
-              >
-                ↑
+              <div className="hour-arrow" title={`Vind fra ${compassLabel(point.windDir)}`}>
+                <DirArrow deg={point.windDir == null ? 0 : (point.windDir + 180) % 360} size={14} title={`Vind fra ${compassLabel(point.windDir)}`} />
               </div>
-              <div className="hour-gust">{point.windGust == null ? "–" : formatNbNumber(point.windGust)}</div>
+              <div className="hour-gust">kast {point.windGust == null ? "–" : formatNbNumber(point.windGust)}</div>
               <div className="hour-wave">{oceanAvailable && point.waveHeight != null ? `${formatNbNumber(point.waveHeight)} m` : "–"}</div>
             </article>
           );

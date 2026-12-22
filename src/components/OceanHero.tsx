@@ -5,6 +5,7 @@ import { beaufortFromMs, compassLabel, msToKnots } from "@/lib/beaufort";
 import { coordLabel, formatNbNumber, looksLikeCoordLabel } from "@/lib/format";
 import { prefersReducedMotion, solarState } from "@/lib/solar";
 import type { ThemeName, TripVerdict } from "@/lib/types";
+import { DirArrow } from "./DirArrow";
 
 type Props = {
   lat: number;
@@ -29,7 +30,7 @@ type Props = {
   verdict: TripVerdict;
 };
 
-type Particle = { x: number; y: number; vx: number; vy: number };
+type Drop = { x: number; y: number; vx: number; vy: number };
 
 function precipKind(symbol: string | null, precip: number | null): "none" | "rain" | "sleet" | "snow" {
   if (!precip || precip <= 0) return "none";
@@ -42,6 +43,10 @@ function precipKind(symbol: string | null, precip: number | null): "none" | "rai
 function heroTitle(placeName: string, source: Props["placeSource"]): string {
   if (looksLikeCoordLabel(placeName)) return source === "gps" ? "Min posisjon" : "Valgt punkt";
   return placeName;
+}
+
+function flowDeg(fromDir: number | null): number {
+  return fromDir == null ? 0 : (fromDir + 180) % 360;
 }
 
 export function OceanHero(props: Props) {
@@ -59,8 +64,7 @@ export function OceanHero(props: Props) {
     let raf = 0;
     let running = true;
     let frame = 0;
-    const streaks: Particle[] = [];
-    const drops: Particle[] = [];
+    const drops: Drop[] = [];
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -73,160 +77,114 @@ export function OceanHero(props: Props) {
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
 
-    const spawn = (list: Particle[], count: number, factory: () => Particle) => {
-      while (list.length < count) list.push(factory());
-      if (list.length > count) list.length = count;
-    };
-
     const paint = () => {
       if (!running) return;
       const p = propsRef.current;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       const solar = solarState(p.lat, p.lon);
-      const wind = p.windSpeed ?? 0;
       const cloud = (p.cloud ?? 40) / 100;
       const fog = (p.fog ?? 0) / 100;
       const reduced = prefersReducedMotion();
       if (!reduced) frame += 1;
-      const waves = p.oceanAvailable ? (p.waveHeight ?? 0.4) : Math.min(0.8, wind / 18);
 
       const night = solar.elevation < -0.8;
       const dusk = solar.elevation >= -6 && solar.elevation < 6;
       const dayTheme = p.theme === "dagslys";
       const redNight = p.theme === "rodnatt";
+      const polar = solar.phase === "polar-night" || solar.elevation < -6;
 
-      const skyTop = redNight ? "#050101" : night ? (dayTheme ? "#7fa3b6" : "#03080f") : dayTheme ? "#8eb9cf" : dusk ? "#16344c" : "#0b2a44";
-      const skyMid = redNight ? "#120404" : night ? (dayTheme ? "#b7cdd8" : "#0a1c2c") : dayTheme ? "#c5dbe6" : dusk ? "#2a5470" : "#164866";
-      const sea = redNight ? "#1a0606" : night ? (dayTheme ? "#6f97a6" : "#04141c") : dayTheme ? "#3d7d90" : "#072430";
+      const skyTop = redNight ? "#050101" : polar ? (dayTheme ? "#6d8798" : "#0a1230") : night ? (dayTheme ? "#7fa3b6" : "#07101c") : dayTheme ? "#8eb9cf" : dusk ? "#1a3148" : "#0c2c46";
+      const skyMid = redNight ? "#120404" : polar ? (dayTheme ? "#9bb0bc" : "#24325c") : night ? (dayTheme ? "#b7cdd8" : "#122033") : dayTheme ? "#c5dbe6" : dusk ? "#3a4d62" : "#1a4a68";
+      const seaDeep = redNight ? "#0a0202" : dayTheme ? "#1d4e5e" : "#041820";
 
       const sky = ctx.createLinearGradient(0, 0, 0, h);
       sky.addColorStop(0, skyTop);
-      sky.addColorStop(0.48, skyMid);
-      sky.addColorStop(1, sea);
+      sky.addColorStop(0.46, skyMid);
+      sky.addColorStop(1, seaDeep);
       ctx.fillStyle = sky;
       ctx.fillRect(0, 0, w, h);
 
-      const horizonY = h * 0.58;
-      const glow = ctx.createRadialGradient(w * 0.5, horizonY, 8, w * 0.5, horizonY, Math.max(w, h) * 0.72);
-      if (night) {
-        glow.addColorStop(0, dayTheme ? "rgba(180, 210, 230, 0.18)" : "rgba(70, 140, 170, 0.22)");
-        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+      const horizon = h * 0.56;
+      const glowX = dusk ? w * 0.72 : w * 0.5;
+      const glow = ctx.createRadialGradient(glowX, horizon, 6, glowX, horizon, Math.max(w, h) * 0.78);
+      if (redNight) {
+        glow.addColorStop(0, "rgba(255, 70, 60, 0.16)");
+        glow.addColorStop(1, "rgba(0,0,0,0)");
+      } else if (polar) {
+        glow.addColorStop(0, dayTheme ? "rgba(186, 210, 226, 0.34)" : "rgba(112, 132, 210, 0.42)");
+        glow.addColorStop(0.38, dayTheme ? "rgba(120, 150, 170, 0.12)" : "rgba(48, 68, 128, 0.2)");
+        glow.addColorStop(1, "rgba(0,0,0,0)");
       } else if (dusk) {
-        glow.addColorStop(0, "rgba(255, 186, 120, 0.28)");
-        glow.addColorStop(0.45, "rgba(90, 150, 180, 0.12)");
-        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        glow.addColorStop(0, "rgba(255, 176, 104, 0.34)");
+        glow.addColorStop(0.38, "rgba(120, 92, 88, 0.12)");
+        glow.addColorStop(1, "rgba(0,0,0,0)");
+      } else if (night) {
+        glow.addColorStop(0, dayTheme ? "rgba(180, 210, 230, 0.16)" : "rgba(86, 128, 168, 0.2)");
+        glow.addColorStop(1, "rgba(0,0,0,0)");
       } else {
-        glow.addColorStop(0, dayTheme ? "rgba(255, 248, 230, 0.42)" : "rgba(170, 220, 235, 0.22)");
-        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        glow.addColorStop(0, dayTheme ? "rgba(255, 248, 230, 0.4)" : "rgba(176, 214, 228, 0.22)");
+        glow.addColorStop(1, "rgba(0,0,0,0)");
       }
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, w, h);
 
-      const meshA = ctx.createRadialGradient(w * 0.18, h * 0.22, 10, w * 0.18, h * 0.22, w * 0.55);
-      meshA.addColorStop(0, night ? "rgba(90, 160, 190, 0.16)" : "rgba(255, 255, 255, 0.16)");
-      meshA.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = meshA;
+      const veilA = ctx.createRadialGradient(w * 0.16, h * 0.18, 8, w * 0.16, h * 0.18, w * 0.5);
+      veilA.addColorStop(0, polar ? "rgba(92, 118, 188, 0.14)" : "rgba(255,255,255,0.1)");
+      veilA.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = veilA;
       ctx.fillRect(0, 0, w, h);
-
-      const meshB = ctx.createRadialGradient(w * 0.86, h * 0.18, 8, w * 0.86, h * 0.18, w * 0.48);
-      meshB.addColorStop(0, dusk ? "rgba(255, 170, 110, 0.16)" : "rgba(80, 170, 190, 0.12)");
-      meshB.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = meshB;
-      ctx.fillRect(0, 0, w, h);
-
-      if (cloud > 0.15) {
-        const veil = ctx.createLinearGradient(0, 0, 0, h * 0.55);
-        veil.addColorStop(0, `rgba(${dayTheme ? "230,238,242" : "150,176,190"}, ${0.06 + cloud * 0.16})`);
-        veil.addColorStop(1, "rgba(255,255,255,0)");
-        ctx.fillStyle = veil;
-        ctx.fillRect(0, 0, w, h * 0.55);
-      }
 
       if (solar.auroraHint && !dayTheme && !redNight) {
-        const aurora = ctx.createLinearGradient(0, 0, w, h * 0.4);
+        const aurora = ctx.createLinearGradient(0, 0, w, h * 0.38);
         aurora.addColorStop(0, "rgba(70, 220, 170, 0)");
-        aurora.addColorStop(0.4, "rgba(80, 230, 180, 0.10)");
-        aurora.addColorStop(0.7, "rgba(90, 160, 255, 0.08)");
+        aurora.addColorStop(0.45, "rgba(80, 230, 180, 0.09)");
+        aurora.addColorStop(0.75, "rgba(90, 160, 255, 0.07)");
         aurora.addColorStop(1, "rgba(70, 220, 170, 0)");
         ctx.fillStyle = aurora;
-        ctx.fillRect(0, 0, w, h * 0.42);
+        ctx.fillRect(0, 0, w, h * 0.4);
       }
 
-      const horizon = h * 0.52;
+      if (cloud > 0.12) {
+        const veil = ctx.createLinearGradient(0, 0, 0, horizon);
+        veil.addColorStop(0, `rgba(${dayTheme ? "230,238,242" : "150,176,190"}, ${0.05 + cloud * 0.14})`);
+        veil.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = veil;
+        ctx.fillRect(0, 0, w, horizon);
+      }
+
       const seaGrad = ctx.createLinearGradient(0, horizon, 0, h);
-      seaGrad.addColorStop(0, redNight ? "#2a0808" : dayTheme ? "#4f8ea0" : "#0a3140");
-      seaGrad.addColorStop(1, redNight ? "#0a0202" : dayTheme ? "#1d4e5e" : "#031018");
+      seaGrad.addColorStop(0, redNight ? "#240808" : dayTheme ? "#4a8798" : polar ? "#0c2230" : "#0a2a38");
+      seaGrad.addColorStop(1, seaDeep);
       ctx.fillStyle = seaGrad;
       ctx.fillRect(0, horizon, w, h - horizon);
 
-      const amp = 4 + waves * 7 + wind * 0.25;
-      const layers = [
-        { y: horizon + 8, a: amp * 0.55, f: 0.012, s: 0.018 + wind * 0.0015, color: redNight ? "rgba(255,90,80,0.28)" : "rgba(150, 210, 224, 0.38)" },
-        { y: horizon + 28, a: amp * 0.85, f: 0.016, s: 0.024 + wind * 0.0018, color: redNight ? "rgba(180,30,28,0.48)" : dayTheme ? "rgba(24, 84, 104, 0.42)" : "rgba(18, 92, 112, 0.62)" },
-        { y: horizon + 58, a: amp * 1.15, f: 0.01, s: 0.03 + wind * 0.002, color: redNight ? "rgba(90,12,12,0.7)" : dayTheme ? "rgba(12, 52, 68, 0.55)" : "rgba(6, 36, 50, 0.82)" },
-      ];
-      for (const layer of layers) {
-        ctx.beginPath();
-        ctx.moveTo(0, h);
-        for (let x = 0; x <= w; x += 4) {
-          const y =
-            layer.y +
-            Math.sin(x * layer.f + frame * layer.s) * layer.a +
-            Math.sin(x * layer.f * 1.7 + frame * layer.s * 1.3) * layer.a * 0.35;
-          ctx.lineTo(x, y);
-        }
-        ctx.lineTo(w, h);
-        ctx.closePath();
-        ctx.fillStyle = layer.color;
-        ctx.fill();
-      }
-      ctx.strokeStyle = redNight ? "rgba(255,120,110,0.28)" : "rgba(220, 240, 246, 0.22)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let x = 0; x <= w; x += 4) {
-        const y = horizon + Math.sin(x * 0.014 + frame * 0.02) * (2 + waves * 2);
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
+      const spec = ctx.createLinearGradient(0, horizon - 22, 0, horizon + 42);
+      spec.addColorStop(0, "rgba(255,255,255,0)");
+      spec.addColorStop(0.46, redNight ? "rgba(255,120,110,0.22)" : dusk ? "rgba(255, 196, 140, 0.3)" : polar ? "rgba(156, 176, 230, 0.28)" : "rgba(196, 226, 236, 0.28)");
+      spec.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = spec;
+      ctx.fillRect(0, horizon - 22, w, 64);
 
-      const windTo = ((p.windDir ?? 0) + 180) % 360;
-      const rad = ((windTo - 90) * Math.PI) / 180;
-      if (wind >= 6) {
-        spawn(streaks, Math.floor(10 + wind * 1.4), () => ({
-          x: Math.random() * w,
-          y: Math.random() * h,
-          vx: Math.cos(rad) * (0.35 + wind * 0.08),
-          vy: Math.sin(rad) * (0.35 + wind * 0.08),
-        }));
-        ctx.strokeStyle = dayTheme ? "rgba(255,255,255,0.18)" : "rgba(190, 230, 240, 0.14)";
-        ctx.lineWidth = 1;
-        for (const s of streaks) {
-          if (!reduced) {
-            s.x += s.vx;
-            s.y += s.vy;
-            if (s.x < -20 || s.x > w + 20 || s.y < -20 || s.y > h + 20) {
-              s.x = Math.random() * w;
-              s.y = Math.random() * h;
-            }
-          }
-          ctx.beginPath();
-          ctx.moveTo(s.x, s.y);
-          ctx.lineTo(s.x - s.vx * 5, s.y - s.vy * 5);
-          ctx.stroke();
-        }
+      const shimmer = reduced ? 0 : Math.sin(frame * 0.012) * 1.4;
+      for (let i = 0; i < 8; i++) {
+        const y = horizon + 6 + i * 7 + shimmer * (i % 2 === 0 ? 1 : -0.6);
+        const alpha = (redNight ? 0.1 : 0.14) * (1 - i / 9);
+        ctx.fillStyle = redNight ? `rgba(255, 120, 110, ${alpha})` : polar ? `rgba(168, 190, 230, ${alpha})` : `rgba(206, 232, 240, ${alpha})`;
+        ctx.fillRect(0, y, w, 1.35);
       }
 
       const kind = precipKind(p.symbol, p.precip);
       if (kind !== "none") {
-        spawn(drops, kind === "snow" ? 36 : 48, () => ({
-          x: Math.random() * w,
-          y: Math.random() * h,
-          vx: kind === "snow" ? 0.2 : Math.cos(rad) * 0.8,
-          vy: kind === "snow" ? 0.55 : 3.2 + (p.precip ?? 0),
-        }));
-        ctx.fillStyle = kind === "snow" ? "rgba(245,250,255,0.55)" : "rgba(190, 220, 235, 0.32)";
+        while (drops.length < (kind === "snow" ? 28 : 36)) {
+          drops.push({
+            x: Math.random() * w,
+            y: Math.random() * h,
+            vx: kind === "snow" ? 0.15 : 0.35,
+            vy: kind === "snow" ? 0.45 : 2.4,
+          });
+        }
+        ctx.fillStyle = kind === "snow" ? "rgba(245,250,255,0.38)" : "rgba(190, 220, 235, 0.2)";
         for (const d of drops) {
           if (!reduced) {
             d.x += d.vx;
@@ -236,25 +194,19 @@ export function OceanHero(props: Props) {
               d.x = Math.random() * w;
             }
           }
-          if (kind === "rain") ctx.fillRect(d.x, d.y, 0.8, 7);
+          if (kind === "rain") ctx.fillRect(d.x, d.y, 0.7, 5);
           else {
             ctx.beginPath();
-            ctx.arc(d.x, d.y, kind === "snow" ? 1.2 : 1, 0, Math.PI * 2);
+            ctx.arc(d.x, d.y, 1.05, 0, Math.PI * 2);
             ctx.fill();
           }
         }
       }
 
       if (fog > 0.05) {
-        ctx.fillStyle = `rgba(210, 222, 228, ${Math.min(0.28, fog * 0.4)})`;
+        ctx.fillStyle = `rgba(210, 222, 228, ${Math.min(0.26, fog * 0.38)})`;
         ctx.fillRect(0, 0, w, h);
       }
-
-      const shade = ctx.createLinearGradient(0, h * 0.62, 0, h);
-      shade.addColorStop(0, "rgba(4, 10, 16, 0)");
-      shade.addColorStop(1, dayTheme ? "rgba(16, 36, 48, 0.18)" : "rgba(3, 8, 14, 0.28)");
-      ctx.fillStyle = shade;
-      ctx.fillRect(0, 0, w, h);
 
       raf = requestAnimationFrame(paint);
     };
@@ -305,13 +257,19 @@ export function OceanHero(props: Props) {
         <div className="hero-numbers">
           <div>
             <span>Vind</span>
-            <strong>{formatNbNumber(props.windSpeed)}</strong>
+            <strong className="hero-metric">
+              {formatNbNumber(props.windSpeed)}
+              <DirArrow deg={flowDeg(props.windDir)} size={22} title={`Vind fra ${compassLabel(props.windDir)}`} />
+            </strong>
             <em>m/s · kast {formatNbNumber(props.windGust)}</em>
             <em>fra {compassLabel(props.windDir)}</em>
           </div>
           <div>
             <span>Bølger</span>
-            <strong>{props.oceanAvailable ? formatNbNumber(props.waveHeight) : "–"}</strong>
+            <strong className="hero-metric">
+              {props.oceanAvailable ? formatNbNumber(props.waveHeight) : "–"}
+              {props.oceanAvailable && <DirArrow deg={flowDeg(props.waveDir)} size={22} title={`Bølger fra ${compassLabel(props.waveDir)}`} />}
+            </strong>
             <em>{props.oceanAvailable ? `m · fra ${compassLabel(props.waveDir)}` : "ingen data"}</em>
             <em>
               {props.oceanAvailable

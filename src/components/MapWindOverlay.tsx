@@ -16,56 +16,64 @@ type Particle = {
   x: number;
   y: number;
   age: number;
+  life: number;
   px: number;
   py: number;
 };
 
-const PARTICLE_COUNT = 190;
+const PARTICLE_COUNT = 200;
 
-function fieldColor(speed: number, mode: Props["mode"]) {
-  const stops =
-    mode === "current"
-      ? [
-          [0, [20, 60, 90]],
-          [0.3, [40, 160, 170]],
-          [0.7, [210, 150, 70]],
-        ]
-      : mode === "wave"
-        ? [
-            [0, [20, 70, 110]],
-            [1, [40, 150, 140]],
-            [2, [220, 160, 60]],
-            [3.2, [200, 70, 140]],
-          ]
-        : [
-            [0, [16, 48, 92]],
-            [4, [30, 150, 170]],
-            [8, [40, 160, 110]],
-            [12, [220, 160, 50]],
-            [16, [220, 110, 40]],
-            [22, [190, 50, 140]],
-          ];
+function fieldStops(mode: Props["mode"]) {
+  switch (mode) {
+    case "current":
+      return [
+        [0, [20, 60, 90]],
+        [0.3, [40, 160, 170]],
+        [0.7, [210, 150, 70]],
+      ] as Array<[number, number[]]>;
+    case "wave":
+      return [
+        [0, [20, 70, 110]],
+        [1, [40, 150, 140]],
+        [2, [220, 160, 60]],
+        [3.2, [200, 70, 140]],
+      ] as Array<[number, number[]]>;
+    case "wind":
+      return [
+        [0, [16, 48, 92]],
+        [5, [30, 150, 170]],
+        [10, [40, 160, 110]],
+        [15, [220, 160, 50]],
+        [20, [220, 110, 40]],
+      ] as Array<[number, number[]]>;
+    default: {
+      const exhaustive: never = mode;
+      return exhaustive;
+    }
+  }
+}
+
+function mixColor(speed: number, mode: Props["mode"], alpha: number) {
+  const stops = fieldStops(mode);
   let i = 0;
-  while (i < stops.length - 2 && speed > (stops[i + 1][0] as number)) i += 1;
+  while (i < stops.length - 2 && speed > stops[i + 1][0]) i += 1;
   const a = stops[i];
   const b = stops[Math.min(stops.length - 1, i + 1)];
-  const t = Math.min(1, Math.max(0, (speed - (a[0] as number)) / Math.max(0.001, (b[0] as number) - (a[0] as number))));
-  const ca = a[1] as number[];
-  const cb = b[1] as number[];
-  const r = Math.round(ca[0] + (cb[0] - ca[0]) * t);
-  const g = Math.round(ca[1] + (cb[1] - ca[1]) * t);
-  const bl = Math.round(ca[2] + (cb[2] - ca[2]) * t);
-  return `rgba(${r}, ${g}, ${bl}, 0.28)`;
+  const t = Math.min(1, Math.max(0, (speed - a[0]) / Math.max(0.001, b[0] - a[0])));
+  const r = Math.round(a[1][0] + (b[1][0] - a[1][0]) * t);
+  const g = Math.round(a[1][1] + (b[1][1] - a[1][1]) * t);
+  const bl = Math.round(a[1][2] + (b[1][2] - a[1][2]) * t);
+  return `rgba(${r}, ${g}, ${bl}, ${alpha})`;
 }
 
 function motionScale(mode: Props["mode"]) {
   switch (mode) {
     case "current":
-      return 0.72;
+      return 1.15;
     case "wave":
-      return 0.5;
+      return 0.95;
     case "wind":
-      return 0.42;
+      return 0.88;
     default: {
       const exhaustive: never = mode;
       return exhaustive;
@@ -81,20 +89,15 @@ function fitCanvas(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
-function spawnParticles(): Particle[] {
-  const cols = 14;
-  const rows = Math.ceil(PARTICLE_COUNT / cols);
-  return Array.from({ length: PARTICLE_COUNT }, (_, i) => {
-    const col = i % cols;
-    const row = Math.floor(i / cols);
-    return {
-      x: (col + 0.18 + Math.random() * 0.64) / cols,
-      y: (row + 0.18 + Math.random() * 0.64) / rows,
-      age: Math.random() * 40,
-      px: 0,
-      py: 0,
-    };
-  });
+function spawnParticle(): Particle {
+  return {
+    x: Math.random(),
+    y: Math.random(),
+    age: Math.random() * 18,
+    life: 24 + Math.random() * 18,
+    px: 0,
+    py: 0,
+  };
 }
 
 export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Props) {
@@ -114,7 +117,7 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
     let raf = 0;
     let lastMode = live.current.mode;
     let lastTime = live.current.timeIndex;
-    const particles = spawnParticles();
+    const particles = Array.from({ length: PARTICLE_COUNT }, spawnParticle);
 
     const resize = () => {
       fitCanvas(field, fieldCtx);
@@ -143,18 +146,18 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
         lastTime = state.timeIndex;
       }
 
-      const step = 16;
+      const step = 18;
       for (let y = 0; y < h; y += step) {
         for (let x = 0; x < w; x += step) {
           const latlon = state.unproject(x + step / 2, y + step / 2);
           const sample = latlon ? sampleGrid(state.grid, latlon.lat, latlon.lon, state.timeIndex, state.mode) : null;
           if (!sample) continue;
-          fieldCtx.fillStyle = fieldColor(sample.speed, state.mode);
+          fieldCtx.fillStyle = mixColor(sample.speed, state.mode, 0.26);
           fieldCtx.fillRect(x, y, step + 1, step + 1);
         }
       }
       fieldCtx.globalCompositeOperation = "destination-in";
-      fieldCtx.fillStyle = "rgba(0, 0, 0, 0.92)";
+      fieldCtx.fillStyle = "rgba(0, 0, 0, 0.88)";
       fieldCtx.fillRect(0, 0, w, h);
       fieldCtx.globalCompositeOperation = "source-over";
 
@@ -162,15 +165,13 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
       if (reduced) trailCtx.clearRect(0, 0, w, h);
       else {
         trailCtx.globalCompositeOperation = "destination-in";
-        trailCtx.fillStyle = "rgba(0, 0, 0, 0.93)";
+        trailCtx.fillStyle = "rgba(0, 0, 0, 0.84)";
         trailCtx.fillRect(0, 0, w, h);
         trailCtx.globalCompositeOperation = "source-over";
       }
 
       trailCtx.lineCap = "round";
       trailCtx.lineJoin = "round";
-      trailCtx.strokeStyle = "rgba(240, 249, 255, 0.78)";
-      trailCtx.lineWidth = state.mode === "current" ? 1.25 : 1.4;
       const scale = motionScale(state.mode);
 
       for (const p of particles) {
@@ -183,23 +184,32 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
         if (!reduced) {
           p.px = x;
           p.py = y;
-          p.x += (sample.u * scale) / Math.max(w, 1);
-          p.y -= (sample.v * scale) / Math.max(h, 1);
+          const mag = Math.hypot(sample.u, sample.v);
+          const step = Math.max(1.05, mag * scale);
+          const ux = mag > 0.05 ? sample.u / mag : 0;
+          const vy = mag > 0.05 ? sample.v / mag : 0;
+          p.x += (ux * step) / Math.max(w, 1);
+          p.y -= (vy * step) / Math.max(h, 1);
           p.age += 1;
-          if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1 || p.age > 96) {
-            const next = spawnParticles()[Math.floor(Math.random() * PARTICLE_COUNT)];
+          if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1 || p.age > p.life) {
+            const next = spawnParticle();
             p.x = next.x;
             p.y = next.y;
             p.age = 0;
+            p.life = next.life;
             p.px = p.x * w;
             p.py = p.y * h;
             continue;
           }
         } else {
-          p.px = x - sample.u * 1.6;
-          p.py = y + sample.v * 1.6;
+          p.px = x - sample.u * 1.2;
+          p.py = y + sample.v * 1.2;
         }
 
+        const fade = Math.min(1, p.age / 6) * Math.min(1, (p.life - p.age) / 8);
+        const opacity = 0.7 + fade * 0.16;
+        trailCtx.strokeStyle = mixColor(sample.speed, state.mode, opacity);
+        trailCtx.lineWidth = state.mode === "current" ? 1.2 : 1.35;
         trailCtx.beginPath();
         trailCtx.moveTo(p.px, p.py);
         trailCtx.lineTo(p.x * w, p.y * h);

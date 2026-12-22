@@ -14,8 +14,8 @@ type Props = {
 export function Meteogram({ hourly, oceanAvailable }: Props) {
   const slice = hourly.slice(0, 48);
   const w = 720;
-  const h = 260;
-  const pad = { l: 36, r: 16, t: 16, b: 36 };
+  const h = 280;
+  const pad = { l: 42, r: 18, t: 22, b: 40 };
   const innerW = w - pad.l - pad.r;
   const innerH = h - pad.t - pad.b;
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -88,8 +88,8 @@ export function Meteogram({ hourly, oceanAvailable }: Props) {
           <line x1={x(active)} x2={x(active)} y1={pad.t} y2={h - pad.b} stroke="var(--cyan)" />
           <circle cx={x(active)} cy={yWind(point?.windSpeed ?? 0)} r="4" fill="var(--cyan)" />
           {slice.map((item, i) =>
-            i % 8 === 0 ? (
-              <text key={item.time} x={x(i)} y={h - 12} textAnchor="middle" fill="var(--muted)" fontSize="10">
+            i % 6 === 0 ? (
+              <text key={item.time} x={x(i)} y={h - 14} textAnchor="middle" fill="var(--muted)" fontSize="11">
                 {formatClock(item.time)}
               </text>
             ) : null,
