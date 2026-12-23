@@ -1100,6 +1100,19 @@ html[data-theme] .dark-chart img.leaflet-tile {
   text-overflow: ellipsis;
 }
 .windy-alert.orange, .windy-alert.red { background: rgba(239, 91, 76, 0.94); color: #fff; }
+.windy-ocean-wait {
+  position: absolute;
+  z-index: 600;
+  top: 96px;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  padding: 6px 12px;
+  background: rgba(8, 16, 24, 0.72);
+  color: #f4fbff;
+  font-size: 0.78rem;
+  backdrop-filter: blur(16px);
+}
 .windy-alert-detail {
   position: absolute;
   z-index: 610;

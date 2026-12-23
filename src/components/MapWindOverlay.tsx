@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { prefersReducedMotion } from "@/lib/solar";
-import { sampleGrid, type GridSample } from "@/lib/live/wind-grid";
+import { gridHasField, sampleGrid, type GridSample } from "@/lib/live/wind-grid";
 import { windyRgb, type WindyLayer } from "@/lib/windy-palette";
 
 type Props = {
@@ -113,9 +113,14 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
       const w = trail.clientWidth;
       const h = trail.clientHeight;
 
-      if (!state.enabled || state.grid.length < 4) {
+      if (!state.enabled) {
         fieldCtx.clearRect(0, 0, w, h);
         trailCtx.clearRect(0, 0, w, h);
+        raf = requestAnimationFrame(paint);
+        return;
+      }
+
+      if (state.grid.length < 4 || !gridHasField(state.grid, state.mode)) {
         raf = requestAnimationFrame(paint);
         return;
       }
