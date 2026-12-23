@@ -3,10 +3,11 @@
 import { useEffect, useRef } from "react";
 import { prefersReducedMotion } from "@/lib/solar";
 import { sampleGrid, type GridSample } from "@/lib/live/wind-grid";
+import { windyRgb, type WindyLayer } from "@/lib/windy-palette";
 
 type Props = {
   enabled: boolean;
-  mode: "wind" | "wave" | "current";
+  mode: WindyLayer;
   grid: GridSample[];
   timeIndex: number;
   unproject: (x: number, y: number) => { lat: number; lon: number } | null;
@@ -21,65 +22,7 @@ type Particle = {
   py: number;
 };
 
-const PARTICLE_COUNT = 200;
-
-function fieldStops(mode: Props["mode"]) {
-  switch (mode) {
-    case "current":
-      return [
-        [0, [20, 60, 90]],
-        [0.3, [40, 160, 170]],
-        [0.7, [210, 150, 70]],
-      ] as Array<[number, number[]]>;
-    case "wave":
-      return [
-        [0, [20, 70, 110]],
-        [1, [40, 150, 140]],
-        [2, [220, 160, 60]],
-        [3.2, [200, 70, 140]],
-      ] as Array<[number, number[]]>;
-    case "wind":
-      return [
-        [0, [16, 48, 92]],
-        [5, [30, 150, 170]],
-        [10, [40, 160, 110]],
-        [15, [220, 160, 50]],
-        [20, [220, 110, 40]],
-      ] as Array<[number, number[]]>;
-    default: {
-      const exhaustive: never = mode;
-      return exhaustive;
-    }
-  }
-}
-
-function mixColor(speed: number, mode: Props["mode"], alpha: number) {
-  const stops = fieldStops(mode);
-  let i = 0;
-  while (i < stops.length - 2 && speed > stops[i + 1][0]) i += 1;
-  const a = stops[i];
-  const b = stops[Math.min(stops.length - 1, i + 1)];
-  const t = Math.min(1, Math.max(0, (speed - a[0]) / Math.max(0.001, b[0] - a[0])));
-  const r = Math.round(a[1][0] + (b[1][0] - a[1][0]) * t);
-  const g = Math.round(a[1][1] + (b[1][1] - a[1][1]) * t);
-  const bl = Math.round(a[1][2] + (b[1][2] - a[1][2]) * t);
-  return `rgba(${r}, ${g}, ${bl}, ${alpha})`;
-}
-
-function motionScale(mode: Props["mode"]) {
-  switch (mode) {
-    case "current":
-      return 1.15;
-    case "wave":
-      return 0.95;
-    case "wind":
-      return 0.88;
-    default: {
-      const exhaustive: never = mode;
-      return exhaustive;
-    }
-  }
-}
+const PARTICLE_COUNT = 380;
 
 function fitCanvas(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
   const rect = canvas.getBoundingClientRect();
@@ -93,11 +36,15 @@ function spawnParticle(): Particle {
   return {
     x: Math.random(),
     y: Math.random(),
-    age: Math.random() * 18,
-    life: 24 + Math.random() * 18,
+    age: Math.random() * 16,
+    life: 30 + Math.random() * 15,
     px: 0,
     py: 0,
   };
+}
+
+function layerValue(mode: WindyLayer, speed: number) {
+  return mode === "current" ? speed * 1.94384 : speed;
 }
 
 export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Props) {
@@ -114,6 +61,10 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
     const trailCtx = trail.getContext("2d");
     if (!fieldCtx || !trailCtx) return;
 
+    const scratch = document.createElement("canvas");
+    const scratchCtx = scratch.getContext("2d");
+    if (!scratchCtx) return;
+
     let raf = 0;
     let lastMode = live.current.mode;
     let lastTime = live.current.timeIndex;
@@ -128,13 +79,42 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
     const observer = new ResizeObserver(resize);
     observer.observe(trail);
 
+    const paintField = (state: typeof live.current, w: number, h: number) => {
+      const cols = Math.max(24, Math.ceil(w / 6));
+      const rows = Math.max(24, Math.ceil(h / 6));
+      scratch.width = cols;
+      scratch.height = rows;
+      const image = scratchCtx.createImageData(cols, rows);
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const latlon = state.unproject(((x + 0.5) / cols) * w, ((y + 0.5) / rows) * h);
+          const sample = latlon ? sampleGrid(state.grid, latlon.lat, latlon.lon, state.timeIndex, state.mode) : null;
+          const i = (y * cols + x) * 4;
+          if (!sample) {
+            image.data[i + 3] = 0;
+            continue;
+          }
+          const [r, g, b] = windyRgb(state.mode, layerValue(state.mode, sample.speed));
+          image.data[i] = r;
+          image.data[i + 1] = g;
+          image.data[i + 2] = b;
+          image.data[i + 3] = 255;
+        }
+      }
+      scratchCtx.putImageData(image, 0, 0);
+      fieldCtx.clearRect(0, 0, w, h);
+      fieldCtx.imageSmoothingEnabled = true;
+      fieldCtx.imageSmoothingQuality = "high";
+      fieldCtx.drawImage(scratch, 0, 0, w, h);
+    };
+
     const paint = () => {
       const state = live.current;
       const w = trail.clientWidth;
       const h = trail.clientHeight;
-      fieldCtx.clearRect(0, 0, w, h);
 
       if (!state.enabled || state.grid.length < 4) {
+        fieldCtx.clearRect(0, 0, w, h);
         trailCtx.clearRect(0, 0, w, h);
         raf = requestAnimationFrame(paint);
         return;
@@ -146,74 +126,91 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
         lastTime = state.timeIndex;
       }
 
-      const step = 18;
-      for (let y = 0; y < h; y += step) {
-        for (let x = 0; x < w; x += step) {
-          const latlon = state.unproject(x + step / 2, y + step / 2);
-          const sample = latlon ? sampleGrid(state.grid, latlon.lat, latlon.lon, state.timeIndex, state.mode) : null;
-          if (!sample) continue;
-          fieldCtx.fillStyle = mixColor(sample.speed, state.mode, 0.26);
-          fieldCtx.fillRect(x, y, step + 1, step + 1);
-        }
-      }
-      fieldCtx.globalCompositeOperation = "destination-in";
-      fieldCtx.fillStyle = "rgba(0, 0, 0, 0.88)";
-      fieldCtx.fillRect(0, 0, w, h);
-      fieldCtx.globalCompositeOperation = "source-over";
+      paintField(state, w, h);
 
       const reduced = prefersReducedMotion();
-      if (reduced) trailCtx.clearRect(0, 0, w, h);
+      if (reduced || state.mode === "temp") trailCtx.clearRect(0, 0, w, h);
       else {
         trailCtx.globalCompositeOperation = "destination-in";
-        trailCtx.fillStyle = "rgba(0, 0, 0, 0.84)";
+        trailCtx.fillStyle = "rgba(0, 0, 0, 0.88)";
         trailCtx.fillRect(0, 0, w, h);
         trailCtx.globalCompositeOperation = "source-over";
       }
 
-      trailCtx.lineCap = "round";
-      trailCtx.lineJoin = "round";
-      const scale = motionScale(state.mode);
+      if (state.mode !== "temp") {
+        trailCtx.lineCap = "round";
+        trailCtx.lineJoin = "round";
+        trailCtx.strokeStyle = "rgba(255, 255, 255, 0.88)";
+        trailCtx.fillStyle = "rgba(255, 255, 255, 0.9)";
+        trailCtx.lineWidth = 1.5;
 
-      for (const p of particles) {
-        const latlon = state.unproject(p.x * w, p.y * h);
-        const sample = latlon ? sampleGrid(state.grid, latlon.lat, latlon.lon, state.timeIndex, state.mode) : null;
-        const x = p.x * w;
-        const y = p.y * h;
-        if (!sample) continue;
+        for (const p of particles) {
+          const latlon = state.unproject(p.x * w, p.y * h);
+          const sample = latlon ? sampleGrid(state.grid, latlon.lat, latlon.lon, state.timeIndex, state.mode) : null;
+          const x = p.x * w;
+          const y = p.y * h;
+          if (!sample) continue;
 
-        if (!reduced) {
-          p.px = x;
-          p.py = y;
-          const mag = Math.hypot(sample.u, sample.v);
-          const step = Math.max(1.05, mag * scale);
-          const ux = mag > 0.05 ? sample.u / mag : 0;
-          const vy = mag > 0.05 ? sample.v / mag : 0;
-          p.x += (ux * step) / Math.max(w, 1);
-          p.y -= (vy * step) / Math.max(h, 1);
-          p.age += 1;
-          if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1 || p.age > p.life) {
-            const next = spawnParticle();
-            p.x = next.x;
-            p.y = next.y;
-            p.age = 0;
-            p.life = next.life;
-            p.px = p.x * w;
-            p.py = p.y * h;
-            continue;
+          if (!reduced) {
+            p.px = x;
+            p.py = y;
+            const mag = Math.hypot(sample.u, sample.v);
+            const step = Math.max(1.15, mag * (state.mode === "current" ? 1.35 : 0.95));
+            const ux = mag > 0.04 ? sample.u / mag : 0;
+            const vy = mag > 0.04 ? sample.v / mag : 0;
+            p.x += (ux * step) / Math.max(w, 1);
+            p.y -= (vy * step) / Math.max(h, 1);
+            p.age += 1;
+            if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1 || p.age > p.life) {
+              const next = spawnParticle();
+              p.x = next.x;
+              p.y = next.y;
+              p.age = 0;
+              p.life = next.life;
+              p.px = p.x * w;
+              p.py = p.y * h;
+              continue;
+            }
+          } else {
+            p.px = x - sample.u * 1.4;
+            p.py = y + sample.v * 1.4;
           }
-        } else {
-          p.px = x - sample.u * 1.2;
-          p.py = y + sample.v * 1.2;
-        }
 
-        const fade = Math.min(1, p.age / 6) * Math.min(1, (p.life - p.age) / 8);
-        const opacity = 0.7 + fade * 0.16;
-        trailCtx.strokeStyle = mixColor(sample.speed, state.mode, opacity);
-        trailCtx.lineWidth = state.mode === "current" ? 1.2 : 1.35;
-        trailCtx.beginPath();
-        trailCtx.moveTo(p.px, p.py);
-        trailCtx.lineTo(p.x * w, p.y * h);
-        trailCtx.stroke();
+          const nx = p.x * w;
+          const ny = p.y * h;
+          if (state.mode === "wind") {
+            const mx = (p.px + nx) / 2;
+            const my = (p.py + ny) / 2;
+            trailCtx.beginPath();
+            trailCtx.moveTo(p.px, p.py);
+            trailCtx.quadraticCurveTo(mx, my, nx, ny);
+            trailCtx.stroke();
+          } else if (state.mode === "wave") {
+            const ang = Math.atan2(-(sample.v), sample.u);
+            trailCtx.save();
+            trailCtx.translate(nx, ny);
+            trailCtx.rotate(ang);
+            trailCtx.beginPath();
+            trailCtx.moveTo(-4.5, -2.4);
+            trailCtx.lineTo(0, 0);
+            trailCtx.lineTo(-4.5, 2.4);
+            trailCtx.stroke();
+            trailCtx.restore();
+          } else {
+            const ang = Math.atan2(-(sample.v), sample.u);
+            trailCtx.save();
+            trailCtx.translate(nx, ny);
+            trailCtx.rotate(ang);
+            trailCtx.beginPath();
+            trailCtx.moveTo(-5, 0);
+            trailCtx.lineTo(4, 0);
+            trailCtx.lineTo(1.2, -2.2);
+            trailCtx.moveTo(4, 0);
+            trailCtx.lineTo(1.2, 2.2);
+            trailCtx.stroke();
+            trailCtx.restore();
+          }
+        }
       }
 
       raf = requestAnimationFrame(paint);
@@ -228,7 +225,7 @@ export function MapWindOverlay({ enabled, mode, grid, timeIndex, unproject }: Pr
 
   return (
     <>
-      <canvas ref={fieldRef} className={`map-wind-overlay ${enabled ? "on" : ""}`} aria-hidden="true" />
+      <canvas ref={fieldRef} className={`map-wind-overlay map-color-field ${enabled ? "on" : ""}`} aria-hidden="true" />
       <canvas ref={trailRef} className={`map-wind-overlay map-wind-trails ${enabled ? "on" : ""}`} aria-hidden="true" />
     </>
   );
