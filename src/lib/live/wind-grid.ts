@@ -186,6 +186,47 @@ function uv(speed: number, fromDir: number) {
   return { u: Math.sin(to) * speed, v: Math.cos(to) * speed };
 }
 
+function samePoint(a: GridSample, b: GridSample) {
+  return Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lon - b.lon) < 1e-6;
+}
+
+export function gridHasField(
+  grid: GridSample[],
+  field: "wind" | "wave" | "current" | "temp",
+): boolean {
+  return grid.some((sample) => {
+    switch (field) {
+      case "wind":
+        return sample.windSpeed.some((value) => value != null);
+      case "temp":
+        return sample.airTemp.some((value) => value != null);
+      case "wave":
+        return sample.waveHeight.some((value) => value != null);
+      case "current":
+        return sample.currentSpeed.some((value) => value != null);
+      default: {
+        const exhaustive: never = field;
+        return exhaustive;
+      }
+    }
+  });
+}
+
+export function mergeOceanFields(base: GridSample[], extra: GridSample[]): GridSample[] {
+  if (!extra.length) return base;
+  return base.map((sample) => {
+    const hit = extra.find((candidate) => samePoint(candidate, sample));
+    if (!hit) return sample;
+    return {
+      ...sample,
+      waveHeight: hit.waveHeight.some((value) => value != null) ? hit.waveHeight : sample.waveHeight,
+      waveDir: hit.waveDir.some((value) => value != null) ? hit.waveDir : sample.waveDir,
+      currentSpeed: hit.currentSpeed.some((value) => value != null) ? hit.currentSpeed : sample.currentSpeed,
+      currentDir: hit.currentDir.some((value) => value != null) ? hit.currentDir : sample.currentDir,
+    };
+  });
+}
+
 export function sampleGrid(
   grid: GridSample[],
   lat: number,
@@ -213,7 +254,7 @@ export function sampleGrid(
     grid.find((p) => p.lat === lats[i + 1] && p.lon === lons[j]),
     grid.find((p) => p.lat === lats[i + 1] && p.lon === lons[j + 1]),
   ];
-  if (corners.some((c) => !c)) return null;
+  if (corners.some((c) => !c)) return sampleIdw(grid, lat, lon, timeIndex, field);
 
   const tx = (lonClamped - lons[j]) / Math.max(1e-6, lons[j + 1] - lons[j]);
   const ty = (latClamped - lats[i]) / Math.max(1e-6, lats[i + 1] - lats[i]);
@@ -248,7 +289,7 @@ export function sampleGrid(
   const v10 = vec(corners[1]!);
   const v01 = vec(corners[2]!);
   const v11 = vec(corners[3]!);
-  if (!v00 || !v10 || !v01 || !v11) return null;
+  if (!v00 || !v10 || !v01 || !v11) return sampleIdw(grid, lat, lon, timeIndex, field);
   const u = lerp(lerp(v00.u, v10.u, tx), lerp(v01.u, v11.u, tx), ty);
   const v = lerp(lerp(v00.v, v10.v, tx), lerp(v01.v, v11.v, tx), ty);
   if (field === "temp") {

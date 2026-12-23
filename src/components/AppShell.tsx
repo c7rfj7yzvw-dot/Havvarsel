@@ -17,7 +17,7 @@ import {
 } from "@/lib/format";
 import { loadMarineBundle, loadSnapshot } from "@/lib/live/marine";
 import { reversePlace, searchPlaces } from "@/lib/live/search";
-import { loadWindGrid, type GridSample } from "@/lib/live/wind-grid";
+import { gridHasField, loadWindGrid, mergeOceanFields, type GridSample } from "@/lib/live/wind-grid";
 import { windyScaleGradient, windyScaleLabels, type WindyLayer } from "@/lib/windy-palette";
 import { hourVerdict, icingRisk, seaState, windAgainstCurrent } from "@/lib/metrics";
 import { buildRoute, type RouteWaypoint } from "@/lib/route";
@@ -150,6 +150,7 @@ export function AppShell() {
   const [hud, setHud] = useState<{ lat: number; lon: number; bundle: MarineBundle | null; loading: boolean } | null>(null);
   const [placeOpen, setPlaceOpen] = useState(false);
   const viewportTimer = useRef<number | null>(null);
+  const gridRequest = useRef(0);
 
   const applyPlace = useCallback((next: Place) => {
     setPlace(next);
@@ -216,36 +217,31 @@ export function AppShell() {
     saveTheme(theme);
   }, [theme]);
 
-  useEffect(() => {
-    const span = 0.9;
-    void loadWindGrid(
-      {
-        south: place.lat - span,
-        north: place.lat + span,
-        west: place.lon - span * 1.7,
-        east: place.lon + span * 1.7,
-      },
-      false,
-    )
-      .then(setGrid)
+  const refreshGrid = useCallback((bounds: { south: number; west: number; north: number; east: number }) => {
+    const requestId = ++gridRequest.current;
+    void loadWindGrid(bounds, false)
+      .then((next) => {
+        if (requestId !== gridRequest.current) return;
+        setGrid((current) => mergeOceanFields(next, current));
+      })
       .catch(() => undefined);
-  }, [place.lat, place.lon]);
+    void loadWindGrid(bounds, true)
+      .then((next) => {
+        if (requestId !== gridRequest.current) return;
+        setGrid(next);
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
-    if (overlay !== "wave" && overlay !== "current") return;
     const span = 0.9;
-    void loadWindGrid(
-      {
-        south: place.lat - span,
-        north: place.lat + span,
-        west: place.lon - span * 1.7,
-        east: place.lon + span * 1.7,
-      },
-      true,
-    )
-      .then(setGrid)
-      .catch(() => undefined);
-  }, [overlay, place.lat, place.lon]);
+    refreshGrid({
+      south: place.lat - span,
+      north: place.lat + span,
+      west: place.lon - span * 1.7,
+      east: place.lon + span * 1.7,
+    });
+  }, [place.lat, place.lon, refreshGrid]);
 
   useEffect(() => {
     void loadMarine(place);
@@ -370,12 +366,12 @@ export function AppShell() {
     saveLimits(next);
   };
 
+  const oceanPending = (overlay === "wave" || overlay === "current") && !gridHasField(grid, overlay);
+
   const onViewport = (bounds: { south: number; west: number; north: number; east: number }) => {
     if (viewportTimer.current) window.clearTimeout(viewportTimer.current);
     viewportTimer.current = window.setTimeout(() => {
-      loadWindGrid(bounds, overlay === "wave" || overlay === "current")
-        .then(setGrid)
-        .catch(() => undefined);
+      refreshGrid(bounds);
     }, 700);
   };
 
@@ -473,6 +469,12 @@ export function AppShell() {
               ? "Henter…"
               : `${formatNbNumber(pinPoint?.windSpeed)} m/s · ${pinPoint?.waveHeight == null ? "–" : `${formatNbNumber(pinPoint.waveHeight)} m`}`}
           </span>
+        </div>
+      )}
+
+      {oceanPending && (
+        <div className="windy-ocean-wait" role="status">
+          {overlay === "wave" ? "Henter bølger…" : "Henter strøm…"}
         </div>
       )}
 
